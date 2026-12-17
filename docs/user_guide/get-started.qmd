@@ -40,7 +40,7 @@ quarter.
 
 ```python
 res = ds.search(space, df, k=(1, 4))
-space.sample                        # start, end and n of the common sample
+space.bind(df).sample               # start, end and n of the common sample
 res.table()                         # rank, terms, scores, flags
 res[0].to_statsmodels().summary()   # the best model, refitted by statsmodels
 ```

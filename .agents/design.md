@@ -120,7 +120,7 @@ precedent for the rules of §7.
 | Feature | Section | 0.1 | 0.2 | 0.3 | Later |
 | --- | --- | :---: | :---: | :---: | :---: |
 | Candidates: per-series chains and lags, tags, signs, fixed terms | §7.1 | ✓ | | | |
-| One common sample, `space.sample_cost()` | §5.2 | ✓ | | | |
+| One common sample, `space.bind(df).sample_cost()` | §5.2 | ✓ | | | |
 | Naive engine from replaceable steps, pivot collinearity | §5.3, §6.1, §6.3 | ✓ | | | |
 | Rules `require`, `exclude`, `one_per_base`, `at_least`, `at_most`, `max_abs_corr`, `max_vif`, signs | §7.2 | ✓ | | | |
 | BIC and EBIC; families; reference rows | §8.1 | ✓ | | | |
@@ -208,8 +208,8 @@ option: they are the moments of no data set, can be indefinite, and
 their "RSS" is no model's RSS. `dazflow` settled the same way (dazflow
 §7.4, "One sample").
 
-- `space.sample` gives the start, end and n.
-- `space.sample_cost()` lists, per series, the periods the common sample
+- `space.bind(df).sample` gives the start, end and n.
+- `space.bind(df).sample_cost()` lists, per series, the periods the common sample
   loses to it (late start, longest chain, longest lag), so a short
   series or a long lag is dropped knowingly.
 - **Holdout.** `holdout=h` (a number of periods, or a first period)
