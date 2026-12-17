@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- The search (design §12, D32 to D34): `ds.search(space, df, k,
+  rules=None, rank=None, top=50, variants=3, engine="naive", seed=0,
+  allow_large=False, maxlags=None, progress=None)` binds the declaration,
+  runs the engine, refits the best member of each kept family and gives a
+  `ds.SearchResult`, a read-only sequence of `ds.Finalist` in rank order.
+  `rank` is `"ebic"`, `"bic"`, `ds.ebic(gamma=)` or `ds.bic()`, by
+  default the engine's own score step; `exclude` does not shorten the
+  sample (D32).
+- The result's tables: `table()` (the finalists, the other members of
+  their families, then the reference rows), `by_size(k)`, `attrition()`
+  and `compare(*finalists)`; `explain(terms)` gives a `ds.Explanation`
+  of why a model is a finalist, kept, not kept, rejected (by which rule,
+  with the numbers) or not searched.
+- The file: `save(path, n=5)` writes the first `n` finalists (at most
+  1,000) as one `dazmodel` file with `set.kind: "search"`, the hashed
+  `set.search` (the search id and the inputs it hashes, n, tau_k, the
+  attrition counts and the sidecar's SHA-256) and the unhashed `set.run`
+  (versions, engine, batch size, timing), and beside it the sidecar
+  `<stem>.results.parquet` (with pyarrow) or `<stem>.results.jsonl`
+  holding the full kept list. `to_modelset(n=5)` gives the same set.
+  Every model carries `provenance.search` and `provenance.data`.
+- The audit trail (design §10.3): the search id, `sha256:` and the hash
+  of `dm.canonical` of the inputs, the same on every machine and for any
+  batch size; the data fingerprint, `dazsubset.frame/1:` and the hash of
+  the frame's periods and the columns the search reads.
+- `progress=` reports after each batch (a callable, or `True` for a line
+  on stderr); Ctrl-C stops the search at the next batch and leaves a
+  result marked incomplete, which `save` and `to_modelset` refuse.
+
 - The finalists' refit (design §10.1, D31): `ds.finalists(mom, df,
   ranking, rules=None, maxlags=None)` refits each entry of a ranking
   (`ranking.leaders()` for the finalists) by statsmodels OLS on the

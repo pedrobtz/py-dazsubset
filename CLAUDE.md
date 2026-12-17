@@ -48,11 +48,17 @@ apply and are not imported.
 
 ## Current state
 
-Stage 6 (#11, 2026-12-17): the finalists' refit and export,
-`ds.finalists(mom, df, ranking, rules=, maxlags=)` giving `ds.Finalist`s
-(`to_statsmodels()`, the HAC refit; `to_dazmodel()`, the model through
-`dm.from_statsmodels`), the RSS check and `ds.RefitError` (D31); no
-search or file yet. Stage 5 (#10): the criteria (`ds.bic`, `ds.ebic`, the
+Stage 7 (#12, 2026-12-17): `ds.search(space, df, k, ...)` and its
+result `ds.SearchResult` (a read-only sequence of finalists with
+`table`, `by_size`, `attrition`, `explain` giving `ds.Explanation`,
+`compare`, `to_modelset`, `save`), the search id, the data
+fingerprint, the `dazmodel` file with `set.search` and `set.run`, its
+sidecar (Parquet with pyarrow, else JSON Lines) and its SHA-256,
+`progress=` and Ctrl-C (D32 to D34). Stage 6 (#11): the finalists'
+refit and export, `ds.finalists(mom, df, ranking, rules=, maxlags=)`
+giving `ds.Finalist`s (`to_statsmodels()`, the HAC refit;
+`to_dazmodel()`, the model through `dm.from_statsmodels`), the RSS
+check and `ds.RefitError` (D31). Stage 5 (#10): the criteria (`ds.bic`, `ds.ebic`, the
 default `ds.steps.EBIC`), the default keep step `ds.steps.Families`
 (`variants=` beside `top=`), and on `Ranking` the AIC and BIC, the
 families (`family`, `leaders()`), n, τ_k (`tau`) and the reference rows
@@ -157,7 +163,12 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `order`, the one tie rule); `Ranking` (with `attrition`, `aic`, `bic`,
   `family`, `leaders()`, `n`, `tau`, `reference`), `Attrition`;
   `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
-  refusal of `"compiled"`, for `ds.search` (Stage 7).
+  refusal of `"compiled"`. For `ds.search`: `NaiveEngine._run` (the
+  search with `progress` and a `stop` it reads before each batch, giving
+  a `Run` with `complete`; a batch's counts are merged only once it has
+  been through every step), `with_score` (`rank=`, refused when the
+  engine was given its own score), `make_contexts` and `judge` (one
+  subset through the data rules, filter, fit and score, for `explain`).
 - `_refit.py`: `finalists(moments, df, ranking, rules=, maxlags=)`, the
   refit of each entry (statsmodels OLS of the bound `y` on `const`, `F`
   and the subset's columns, HAC with `newey_west(n)` lags by default),
@@ -166,6 +177,17 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `expected_sign`, `fit.score` and `provenance`; `Finalist` holds the
   results and the model (`to_dazmodel(name=, provenance=)` rebuilds it
   through `Model.from_dict`).
+- `_audit.py`: the audit trail (design §10.3, D34): `fingerprint`
+  (`dazsubset.frame/1:`), `inputs` (the `dazsubset.search/1` document)
+  and `search_id`; `rows` and `sidecar` (JSON Lines, or Parquet when
+  pyarrow imports), `sha256`, `count` (τ_k as JSON holds it).
+- `_search.py`: `search(...)`, which checks the arguments, binds, hashes
+  the inputs, runs `_run` under `_Interrupt` (a SIGINT handler in the
+  main thread during the batches only) and refits `ranking.leaders()`;
+  `SearchResult` (tables, `explain` through `_rules.first_structural`
+  then `_engine.judge`, the set block, `save` serialising the file in
+  memory before writing the sidecar and then the file) and
+  `Explanation`; `MAX_MODELS`, `dazmodel`'s 1,000 a file.
 - `_records.py`: `qualified` and `source_hash`, how a custom step or rule
   is named and hashed.
 - `_errors.py`: `CandidatesError(series=, period=)`, `RuleError(series=)`,
@@ -267,6 +289,18 @@ the fit of that column (D31), so a test compares a refit with the fit
 from the moments on its RSS only, and its coefficients with statsmodels
 fitted on the same raw columns (`tests/test_refit.py`). statsmodels 0.15 also warns when `variance_inflation_factor` sees
 a condition number above 1e4; ignore it only where a test builds one.
+
+`tests/test_search.py` gives the declaration the search tests share
+(`declaration`, `data`, `run`: series a, b, c through `""` and
+`diff(lag=1)` at lags 0 and 1, twelve terms). `tests/test_explain.py`
+judges every model of one to three terms by brute force (`rulebrute`,
+then `test_families.ranked` and a grouping by hand); `tests/test_audit.py`
+holds golden values for the fingerprint and the search id on a frame of
+exactly representable numbers, so a change that moves either hash is
+seen. `tests/test_file.py` runs each sidecar test twice, with pyarrow
+and with it hidden from the import (`sys.modules["pyarrow"] = None`);
+pyarrow is in the dev group only. A search whose export `dazmodel`
+refuses for an asymmetric HAC covariance is issue #29.
 
 The design's oracles: the naive engine for the compiled one (§6);
 statsmodels refits for stage-1 fits (§10.1) and for every fold of the
