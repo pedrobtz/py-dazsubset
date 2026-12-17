@@ -42,7 +42,7 @@ once, so a space with signs searches one term per series.
 ```python
 res = ds.search(space, df, k=(1, 4), rules=[ds.one_per_base()])
 space.bind(df).sample               # start, end and n of the common sample
-res.table()                         # rank, terms, scores, flags
+res.table()                         # rank, terms, scores, reference rows
 res[0].to_statsmodels().summary()   # the best model, refitted by statsmodels
 ```
 

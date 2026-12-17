@@ -1,0 +1,244 @@
+"""The file `res.save` writes and its sidecar (design §10.2, §10.3, D34).
+
+Oracles:
+
+- `dm.load` of the file, and dazmodel's JSON Schema (`dazmodel-1.json`, read from
+  the installed package) through `jsonschema`'s Draft 2020-12 validator;
+- `hashlib.sha256` of the sidecar's bytes as read back from disk, and its rows
+  read by `json.loads` line by line or by `pyarrow.parquet`, against the result's
+  kept list;
+- dazmodel's limits: ``models.maxItems`` of the schema for `n`, and
+  `dazmodel._container.MAX_BYTES` set on either side of the file's size.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.resources
+import io
+import json
+import math
+import sys
+
+import dazmodel as dm
+import jsonschema
+import pyarrow.parquet as pq
+import pytest
+from test_search import run
+
+import dazsubset as ds
+from dazsubset import _search
+
+
+def plain(x):
+    """Mappings and sequences as dicts and lists: a set's block as JSON reads it back."""
+    if hasattr(x, "items"):
+        return {k: plain(v) for k, v in x.items()}
+    if isinstance(x, list | tuple):
+        return [plain(v) for v in x]
+    return x
+
+
+def schema():
+    path = importlib.resources.files("dazmodel") / "schema" / "dazmodel-1.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def saved(directory, *, n=3, **kw):
+    """A search of four finalists, the first `n` saved in `directory`."""
+    _, _, res = run(21, (1, 2), fixed=True, top=4, variants=2, **kw)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "default_rate_search.json"
+    res.save(path, n=n)
+    return res, path
+
+
+@pytest.fixture(params=["parquet", "jsonl"])
+def fmt(request, monkeypatch):
+    """The sidecar's format: pyarrow installed, or hidden from the import."""
+    if request.param == "jsonl":
+        monkeypatch.setitem(sys.modules, "pyarrow", None)
+        monkeypatch.setitem(sys.modules, "pyarrow.parquet", None)
+    return request.param
+
+
+def test_the_file_loads_and_is_valid_under_dazmodels_schema(tmp_path, fmt):
+    res, path = saved(tmp_path, signs={"a": 1})
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema()).validate(doc)
+    ms = dm.load(path)
+    assert list(ms.names) == ["y-1", "y-2", "y-3"]
+    assert ms.set["kind"] == "search"
+    assert ms.set["full_results"] == f"default_rate_search.results.{fmt}"
+    assert ms.set["search"]["results"]["format"] == fmt
+    assert len(res) == 4  # 3 of them written
+    for m, f in zip(ms, res[:3], strict=True):
+        assert ms.set["entries"][m.id] == {"rank": f.rank, "tie_group": f.rank}
+        assert m.provenance["search"] == res.id
+        assert m.provenance["data"] == res.fingerprint
+        assert m.provenance["inference"] == "post_selection_naive"
+        assert m.provenance["producer"].startswith("dazsubset ")
+        assert m.id == f.to_dazmodel().id  # provenance is not in the model id
+    assert ms.set["search"]["id"] == res.id
+    assert plain(ms.set["search"]["inputs"]) == plain(res.inputs)
+    assert ms.set["search"]["replayable"] is True
+    assert plain(ms.set["run"]) == plain(res.run)
+
+
+def test_set_search_holds_n_tau_and_the_counts(tmp_path):
+    res, path = saved(tmp_path, rules=[ds.one_per_base(), ds.max_vif(10)])
+    search = dm.load(path).set["search"]
+    r = res.ranking
+    assert search["n"] == r.n == res.sample.n
+    assert search["tau"] == {str(k): v for k, v in r.tau.items()}
+    assert search["counts"] == {
+        str(k): {
+            "admitted": a.admitted,
+            "rejected": dict(a.rejected),
+            "collinear": a.collinear,
+            "scored": a.scored,
+            "kept": a.kept,
+        }
+        for k, a in r.attrition.items()
+    }
+    assert search["finalists"] == len(res)
+
+
+def rows_on_disk(side, fmt):
+    data = side.read_bytes()
+    if fmt == "jsonl":
+        text = data.decode("utf-8")
+        assert text.endswith("\n")
+        return data, [json.loads(line) for line in text.splitlines()]
+    return data, pq.read_table(io.BytesIO(data)).to_pylist()
+
+
+def test_the_sidecar_holds_the_kept_list_and_its_hash_is_in_the_file(tmp_path, fmt):
+    res, path = saved(tmp_path, n=2)
+    results = dm.load(path).set["search"]["results"]
+    side = tmp_path / f"default_rate_search.results.{fmt}"
+    data, rows = rows_on_disk(side, fmt)
+    assert results["sha256"] == hashlib.sha256(data).hexdigest()
+    assert results["rows"] == len(rows) == len(res.ranking) == 8
+    ranks = {f.idx: f.rank for f in res}  # every finalist, not only the 2 written
+    r = res.ranking
+    for i, row in enumerate(rows):
+        assert list(row) == ["entry", "rank", "family", "k", "terms", "score", "aic", "bic", "rss"]
+        assert row["entry"] == i + 1
+        assert row["rank"] == ranks.get(r.idx[i])
+        assert row["family"] == r.family[i]
+        assert row["k"] == r.k[i]
+        assert row["terms"] == list(r.terms[i])
+        for name in ("score", "aic", "bic", "rss"):
+            assert row[name] == getattr(r, name)[i]
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([path.name, side.name])
+
+
+def test_the_sidecar_bytes_depend_on_the_values_alone(tmp_path, fmt):
+    a, _ = saved(tmp_path / "a")
+    b, _ = saved(tmp_path / "b")
+    sides = [(tmp_path / d / f"default_rate_search.results.{fmt}").read_bytes() for d in ("a", "b")]
+    assert sides[0] == sides[1]
+    assert a.search["results"] == b.search["results"]
+
+
+def test_a_missing_number_is_null_in_the_sidecar(fmt):
+    # A non-finite stage-1 number (a custom score of -inf, say) has no JSON form.
+    rows = [
+        {
+            "entry": 1,
+            "rank": None,
+            "family": None,
+            "k": 1,
+            "terms": ["a[t]"],
+            "score": None,
+            "aic": 1.5,
+            "bic": None,
+            "rss": 0.25,
+        }
+    ]
+    from dazsubset import _audit
+
+    assert _audit.number(math.inf) is None and _audit.number(math.nan) is None
+    kind, data = _audit.sidecar(rows)
+    assert kind == fmt
+    if fmt == "jsonl":
+        assert data == (
+            b'{"entry":1,"rank":null,"family":null,"k":1,"terms":["a[t]"],'
+            b'"score":null,"aic":1.5,"bic":null,"rss":0.25}\n'
+        )
+    else:
+        assert pq.read_table(io.BytesIO(data)).to_pylist() == rows
+
+
+def test_to_modelset_is_the_set_save_writes_without_the_sidecars_name(tmp_path):
+    res, path = saved(tmp_path, n=3)
+    ms = res.to_modelset(n=3)
+    loaded = dm.load(path)
+    assert ms.id == loaded.id
+    assert [m.id for m in ms] == [m.id for m in loaded]
+    assert "full_results" not in ms.set
+    assert {k: v for k, v in plain(loaded.set).items() if k != "full_results"} == plain(ms.set)
+
+
+def test_n_writes_the_first_finalists_and_all_when_there_are_fewer(tmp_path):
+    _, _, res = run(21, (1, 2), top=6)
+    assert len(res) == 6
+    res.save(tmp_path / "one.json", n=1)
+    assert list(dm.load(tmp_path / "one.json").names) == ["y-1"]
+    res.save(tmp_path / "all.json", n=_search.MAX_MODELS)
+    assert list(dm.load(tmp_path / "all.json").names) == [f"y-{r}" for r in range(1, 7)]
+    res.save(tmp_path / "five.json")
+    assert list(dm.load(tmp_path / "five.json").names) == [f"y-{r}" for r in range(1, 6)]
+    assert list(res.to_modelset().names) == [f"y-{r}" for r in range(1, 6)]  # n=5 by default
+
+
+def test_n_is_one_to_dazmodels_limit_of_models_a_file(tmp_path):
+    assert _search.MAX_MODELS == schema()["properties"]["models"]["maxItems"] == 1000
+    _, _, res = run(21, 1, top=2)
+    for n in (0, _search.MAX_MODELS + 1):
+        with pytest.raises(ValueError, match="1 to 1,000"):
+            res.save(tmp_path / "search.json", n=n)
+        with pytest.raises(ValueError, match="1 to 1,000"):
+            res.to_modelset(n=n)
+    for n in (True, 2.0, "2"):
+        with pytest.raises(TypeError, match="an integer"):
+            res.save(tmp_path / "search.json", n=n)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_file_above_dazmodels_size_limit_is_refused_before_anything_is_written(
+    tmp_path, monkeypatch
+):
+    res, path = saved(tmp_path / "measure")
+    size = path.stat().st_size
+    from dazmodel import _container
+
+    target = tmp_path / "out"
+    target.mkdir()
+    monkeypatch.setattr(_container, "MAX_BYTES", size - 1)
+    with pytest.raises(dm.ValidationError, match="larger than"):
+        res.save(target / "default_rate_search.json", n=3)
+    assert list(target.iterdir()) == []
+    for limit in (size, size + 1):  # at the limit, and below it
+        monkeypatch.setattr(_container, "MAX_BYTES", limit)
+        res.save(target / "default_rate_search.json", n=3)
+        assert (target / "default_rate_search.json").stat().st_size == size
+
+
+def test_save_takes_a_path_and_returns_nothing(tmp_path):
+    _, _, res = run(21, 1, top=1)
+    with pytest.raises(TypeError, match="takes a path"):
+        res.save(io.BytesIO())
+    assert res.save(str(tmp_path / "s.json")) is None
+    assert (tmp_path / "s.json").exists()
+
+
+def test_the_sidecar_is_named_after_the_files_stem(tmp_path):
+    _, _, res = run(21, 1, top=1)
+    res.save(tmp_path / "review.2026.json")
+    fmt = res.search["results"]["format"]
+    assert (tmp_path / f"review.2026.results.{fmt}").exists()
+    assert (
+        dm.load(tmp_path / "review.2026.json").set["full_results"] == f"review.2026.results.{fmt}"
+    )

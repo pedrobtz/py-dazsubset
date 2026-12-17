@@ -1,0 +1,370 @@
+"""`res.explain(terms)` (design §10.3, D33): why a model is, or is not, in the list.
+
+Oracle: brute force over every model of one to three terms. Its size decides first
+whether it was searched; then the structural rules by `rulebrute`'s predicates,
+tried in the fixed order exclude, require, one_per_base, at_least, at_most; then
+`rulebrute.first_rejection` for the data rules and the pivot test, in the order the
+counts use; then the kept list by `test_families.brute_families`, whose first
+member of each family is the finalist of that rank. Its numbers are statsmodels'
+OLS on the bound columns, and its score that fit's BIC plus 2 gamma log τ_k with τ_k
+counted by brute force. A search whose export dazmodel refuses for an asymmetric
+HAC covariance (issue #29) is not this test's subject, and is rejected.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+
+import dazmodel as dm
+import numpy as np
+import pytest
+import rulebrute
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
+from test_attrition import _unsure
+from test_criteria import statsmodels_fit, tau
+from test_families import ranked
+from test_search import SERIES, data, declaration, run
+
+import dazsubset as ds
+
+TERMS = [
+    name
+    for s in SERIES
+    for name in (f"{s}[t]", f"{s}[t-1]", f"diff({s}, lag=1)[t]", f"diff({s}, lag=1)[t-1]")
+]
+SIZES = (1, 2)
+GAMMA = 0.5
+
+# Each example searches, refits and explains some three hundred models.
+EXAMPLES = max(10, settings.default.max_examples // 10)
+
+
+def structural_rejection(space, data, model):
+    """The first structural rule a model fails, by kind in a fixed order, or None."""
+    model = set(model)
+    order = ["exclude", "require", "one_per_base", "at_least", "at_most"]
+    for kind in order:
+        for i, r in enumerate(data):
+            if r["rule"] != kind:
+                continue
+            if not rulebrute.admits(space, [r], model):
+                return i
+    return None
+
+
+def series_of(name):
+    """The series of a series' or a term's name: ``diff(a, lag=1)[t-1]`` is a's."""
+    if name in SERIES:
+        return name
+    return name.removeprefix("diff(")[0]
+
+
+@st.composite
+def rules(draw):
+    """Rules that never contradict each other, in a random order."""
+    out = []
+    required = draw(st.sampled_from([None, *SERIES, *TERMS]))
+    if required is not None:
+        out.append(ds.require(required))
+    if draw(st.booleans()):
+        held = None if required is None else series_of(required)
+        out.append(
+            ds.exclude(draw(st.sampled_from([x for x in SERIES + TERMS if series_of(x) != held])))
+        )
+    one = draw(st.booleans())
+    if one:
+        out.append(ds.one_per_base())
+    if draw(st.booleans()):
+        quota = draw(st.sampled_from([ds.at_least, ds.at_most]))
+        out.append(quota(draw(st.integers(0, 2)), tag=draw(st.sampled_from(["rates", "housing"]))))
+    if draw(st.booleans()):
+        out.append(ds.max_abs_corr(draw(st.floats(0.3, 0.95))))
+    if draw(st.booleans()):
+        out.append(ds.max_vif(draw(st.floats(1.5, 20.0))))
+    if one and draw(st.booleans()):
+        out.append(ds.sign(draw(st.sampled_from(SERIES)), draw(st.sampled_from([-1, 1]))))
+    return draw(st.permutations(out))
+
+
+def brute_verdicts(mom, given_rules, top, variants):
+    """Every model of one to three terms as brute force judges it, and the kept list.
+
+    Returns ``(verdicts, kept)``: for each model, ``("not searched", None)``,
+    ``("structural", i)`` with i the position of the rule in `given_rules`,
+    ``("rejected", label)`` or ``("scored", score)``; and the shortlist of
+    `test_families`' grouping, as (model, family) in rank order, of the scored ones.
+    None when a sign is within rounding of 0, so undecided.
+    """
+    brute = rulebrute.Space.of(mom)
+    rec = [r.to_dict() for r in given_rules]
+    required = set(rulebrute.required(brute, rec))
+    log_tau = {k: math.log(tau(brute, rec, k) or 1) for k in SIZES}
+    verdicts = {}
+    for size in (1, 2, 3):
+        for model in itertools.combinations(range(brute.p), size):
+            k = len(set(model) - required)
+            if k not in SIZES:
+                verdicts[model] = ("not searched", None)
+                continue
+            first = structural_rejection(brute, rec, model)
+            if first is not None:
+                verdicts[model] = ("structural", first)
+                continue
+            why = rulebrute.first_rejection(brute, rec, model)
+            if why in ("signs", None) and _unsure(brute, rec, [model], [why]):
+                return None
+            if why is not None:
+                verdicts[model] = ("rejected", why)
+                continue
+            fit = statsmodels_fit(brute, model)
+            verdicts[model] = ("scored", fit.bic + 2 * GAMMA * log_tau[k])
+    entries = [(v[1], len(set(m) - required), m) for m, v in verdicts.items() if v[0] == "scored"]
+    families, members, kept = {}, {}, []
+    for _, _, m in ranked(entries):
+        key = frozenset(brute.series[j] for j in m)
+        families.setdefault(key, len(families) + 1)
+        members[key] = members.get(key, 0) + 1
+        if families[key] <= top and members[key] <= variants:
+            kept.append((m, families[key]))
+    return verdicts, kept
+
+
+@settings(max_examples=EXAMPLES)
+@given(
+    seed=st.integers(0, 2**32 - 1),
+    given_rules=rules(),
+    top=st.integers(1, 4),
+    variants=st.integers(1, 3),
+)
+def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, variants):
+    space, df = declaration(holdout=0), data(seed, n=36)
+    try:
+        res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
+    except dm.ValidationError as err:  # pragma: no cover - depends on the example
+        assume("not symmetric" not in str(err))  # issue #29: the export, not explain
+        raise
+    judged = brute_verdicts(res.moments, given_rules, top, variants)
+    assume(judged is not None)
+    verdicts, kept = judged
+    brute = rulebrute.Space.of(res.moments)
+    required = set(rulebrute.required(brute, [r.to_dict() for r in given_rules]))
+    entries = {m: i + 1 for i, (m, _) in enumerate(kept)}
+    leaders = {}
+    for m, family in kept:
+        leaders.setdefault(family, m)
+    ranks = {m: family for family, m in leaders.items()}
+
+    for model, (verdict, value) in verdicts.items():
+        e = res.explain([brute.names[j] for j in model])
+        assert e.terms == tuple(brute.names[j] for j in model)
+        assert e.k == len(set(model) - required)
+        if rulebrute.collinear(brute, model):
+            assert math.isnan(e.rss) and math.isnan(e.bic), model
+        else:
+            fit = statsmodels_fit(brute, model)
+            assert math.isclose(e.rss, fit.ssr, rel_tol=1e-8), model
+            assert math.isclose(e.bic, fit.bic, rel_tol=1e-8, abs_tol=1e-8), model
+            assert math.isclose(e.aic, fit.aic, rel_tol=1e-8, abs_tol=1e-8), model
+        if verdict == "not searched":
+            assert (e.status, e.rejected_by, e.rule) == ("not searched", None, None), model
+            assert math.isnan(e.score)
+        elif verdict == "structural":
+            assert e.status == "rejected", model
+            assert e.rejected_by == given_rules[value].rule, model
+            assert e.rule is given_rules[value], model
+            assert math.isnan(e.score)
+        elif verdict == "rejected":
+            assert (e.status, e.rejected_by) == ("rejected", value), model
+        else:
+            assert math.isclose(e.score, value, rel_tol=1e-8, abs_tol=1e-8), model
+            assert e.entry == entries.get(model), model
+            assert e.rank == ranks.get(model), model
+            if model in ranks:
+                assert e.status == "finalist", model
+                assert res[e.rank - 1].idx == model
+            elif model in entries:
+                assert e.status == "kept", model
+            else:
+                assert e.status == "not kept", model
+            assert e.rejected_by is None and e.rule is None
+    assert [f.idx for f in res] == [leaders[f] for f in sorted(leaders)]
+
+
+@pytest.mark.parametrize(
+    ("given", "model", "name", "which"),
+    [
+        # Given last, exclude is tried first; then require before one_per_base.
+        (
+            [ds.at_most(0, of=["a"]), ds.one_per_base(), ds.exclude("a")],
+            ["a[t]", "a[t-1]"],
+            "exclude",
+            2,
+        ),
+        (
+            [ds.at_most(1, of=["a", "b"]), ds.one_per_base(), ds.require("c")],
+            ["a[t]", "a[t-1]"],
+            "require",
+            2,
+        ),
+        ([ds.at_least(2, of=["c"]), ds.one_per_base()], ["c[t]", "c[t-1]"], "one_per_base", 1),
+        ([ds.at_most(0, tag="rates"), ds.at_least(1, of=["c"])], ["a[t]"], "at_least", 1),
+        ([ds.at_most(1, of=["b"]), ds.at_most(0, of=["a"])], ["a[t]", "b[t]"], "at_most", 1),
+        ([ds.at_most(0, of=["a"]), ds.at_most(0, of=["b"])], ["a[t]", "b[t]"], "at_most", 0),
+        ([ds.require("b[t-1]")], ["b[t]"], "require", 0),
+    ],
+)
+def test_the_structural_rules_are_tried_in_a_fixed_order(given, model, name, which):
+    _, _, res = run(41, (1, 2), rules=given, top=1)
+    e = res.explain(model)
+    assert (e.status, e.rejected_by) == ("rejected", name)
+    assert e.rule is given[which]
+    assert e.reason.startswith("it ")
+
+
+def test_each_reason_says_why_with_the_numbers():
+    rules = [ds.one_per_base(), ds.max_abs_corr(0.5), ds.max_vif(2.0), ds.exclude("c[t]")]
+    _, _, res = run(42, (1, 2), rules=rules, signs={"a": 1}, top=2)
+    mom = res.moments
+    brute = rulebrute.Space.of(mom)
+    rec = [r.to_dict() for r in rules]
+    seen = {}
+    for model in itertools.combinations(range(brute.p), 2):
+        why = rulebrute.first_rejection(brute, rec, model)
+        e = res.explain(list(model))
+        if e.status == "rejected":
+            seen.setdefault(e.rejected_by, e)
+            if e.rejected_by not in ("exclude", "one_per_base"):
+                assert e.rejected_by == why
+    corr = seen["max_abs_corr"]
+    assert corr.rule is rules[1]
+    assert "partial correlation of" in corr.reason and "above max_abs_corr(0.5)" in corr.reason
+    assert "keeps out of every model" in seen["exclude"].reason
+    assert "allows one" in seen["one_per_base"].reason
+    if "collinear" in seen:
+        assert "pivot" in seen["collinear"].reason and "below 1e-08" in seen["collinear"].reason
+    if "max_vif" in seen:
+        assert seen["max_vif"].rule is rules[2]
+        assert "has a VIF of" in seen["max_vif"].reason
+
+
+def test_a_declared_sign_has_no_rule_and_a_sign_rule_is_named():
+    space, df = declaration(), data(43)
+    mom = ds.moments(space, df)
+    # The signs opposite to the estimates of a[t] and b[t] alone, so that both fail.
+    a = -int(np.sign(mom.fit(["a[t]"]).beta[0]))
+    b = -int(np.sign(mom.fit(["b[t]"]).beta[0]))
+    rule = ds.sign("b", b)
+    res = ds.search(declaration(signs={"a": a}), df, 1, rules=[ds.one_per_base(), rule], top=1)
+    ea, eb = res.explain(["a[t]"]), res.explain(["b[t]"])
+    assert (ea.status, ea.rejected_by, ea.rule) == ("rejected", "signs", None)
+    assert f"against its expected sign {a:+d} (declared)" in ea.reason
+    assert (eb.status, eb.rejected_by) == ("rejected", "signs")
+    assert eb.rule is rule
+    assert f"against its expected sign {b:+d} (set by ds.sign)" in eb.reason
+
+
+def test_the_sign_rule_of_a_form_wins_over_its_series():
+    from dazsubset._search import _sign_rule
+
+    form = ds.sign("a", 1, chain="diff(lag=1)")
+    series = ds.sign("a", -1)
+    _, _, res = run(44, 1, rules=[ds.one_per_base(), series, form], top=1)
+    by_name = {t.name: t for t in res.moments.terms}
+    assert _sign_rule([series, form], by_name["diff(a, lag=1)[t]"]) is form
+    assert _sign_rule([series, form], by_name["a[t]"]) is series
+    assert _sign_rule([series, form], by_name["b[t]"]) is None
+
+
+def lagged(batch, ctx):
+    """A custom rule: no model with a term at lag 1."""
+    return ~(ctx.lag[batch.idx] == 1).any(axis=1)
+
+
+def no_c(batch, ctx):
+    """A custom filter step: no model with a term of c."""
+    return ~np.isin(ctx.series[batch.idx], [ctx.series[ctx.names.index("c[t]")]]).any(axis=1)
+
+
+def test_a_custom_rule_and_a_custom_filter_are_named():
+    _, _, res = run(
+        45,
+        1,
+        rules=[ds.one_per_base(), ds.custom(lagged)],
+        engine=ds.engine.naive(filter=no_c),
+        top=1,
+    )
+    e = res.explain(["a[t-1]"])
+    assert (e.status, e.rejected_by) == ("rejected", "custom:test_explain:lagged")
+    assert e.rule.fn is lagged
+    assert "custom rule test_explain:lagged" in e.reason
+    f = res.explain(["c[t]"])
+    assert (f.status, f.rejected_by, f.rule) == ("rejected", "filter", None)
+    assert "filter step test_explain:no_c" in f.reason
+    assert res.explain(["a[t]"]).status in ("finalist", "kept", "not kept")
+
+
+def test_a_model_is_named_by_names_positions_or_terms_in_any_order():
+    _, _, res = run(46, (1, 2), top=2)
+    terms = res.moments.terms
+    a = res.explain(["b[t]", "a[t-1]"])
+    b = res.explain([terms.index(next(t for t in terms if t.name == "a[t-1]")), terms[4]])
+    assert a == b
+    assert a.terms == ("a[t-1]", "b[t]")
+    best = res.explain(list(reversed(res[0].terms)))
+    assert (best.status, best.rank, best.entry, best.family) == ("finalist", 1, 1, 1)
+    assert best.score == res[0].score
+    assert best.reason == "finalist 1, family 1's best member, entry 1"
+
+
+def test_a_variant_and_a_model_not_kept_say_so():
+    _, _, res = run(47, (1, 2), top=2, variants=2)
+    r = res.ranking
+    variant = next(i for i in range(len(r)) if r.idx[i] not in {f.idx for f in res})
+    e = res.explain(list(r.idx[variant]))
+    assert (e.status, e.entry, e.rank, e.family) == ("kept", variant + 1, None, r.family[variant])
+    assert e.reason == f"kept at entry {variant + 1}, a variant of family {r.family[variant]}"
+    worst = res.explain(["c[t-1]"])
+    if worst.status == "not kept":
+        assert "passes every rule" in worst.reason
+        assert worst.entry is None and worst.rank is None
+
+
+def test_a_model_of_a_size_not_searched_is_said_so_with_its_fit():
+    _, _, res = run(48, (2, 2), top=1)
+    e = res.explain(["a[t]"])
+    assert (e.status, e.k) == ("not searched", 1)
+    assert e.reason == "it has 1 searched terms; the search covered k = 2"
+    assert math.isnan(e.score) and not math.isnan(e.rss)
+
+
+@pytest.mark.parametrize(
+    ("terms", "error", "match"),
+    [
+        ("a[t]", TypeError, "a list of one"),
+        (None, TypeError, "a model's terms"),
+        ([], ValueError, "one term or more"),
+        (["a[t]", "a[t]"], ValueError, "a model holds each term once: a\\[t\\] twice"),
+        (["a[t]", 0], ValueError, "twice"),
+        (["z[t]"], ValueError, "not a candidate term"),
+        (["d[t]"], ValueError, "not a candidate term"),
+        ([12], ValueError, "position 12"),
+        ([1.0], TypeError, "a term is a position"),
+    ],
+)
+def test_explain_refuses_what_is_not_a_model_of_the_candidates(terms, error, match):
+    _, _, res = run(49, 1, fixed=True, top=1)
+    with pytest.raises(error, match=match):
+        res.explain(terms)
+
+
+def test_without_families_a_model_is_a_finalist_or_kept_by_its_entry():
+    _, _, res = run(50, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=2)
+    r = res.ranking
+    second = res.explain(list(r.idx[1]))
+    assert (second.status, second.rank, second.entry, second.family) == ("finalist", 2, 2, None)
+    assert second.reason == "finalist 2, entry 2"
+    later = res.explain(list(r.idx[2]))
+    assert (later.status, later.rank, later.entry) == ("kept", None, 3)
+    assert later.reason == "kept at entry 3"

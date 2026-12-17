@@ -56,7 +56,7 @@ checks something the stage introduces and later stages build on.
 | 4 | [Rules and attrition](#stage-4--rules-and-attrition) | quick | [#9](https://github.com/pedrobtz/py-dazsubset/issues/9) | [#25](https://github.com/pedrobtz/py-dazsubset/pull/25) | 2026-12-17 |
 | 5 | [Criteria and families](#stage-5--criteria-and-families) | quick | [#10](https://github.com/pedrobtz/py-dazsubset/issues/10) | [#26](https://github.com/pedrobtz/py-dazsubset/pull/26) | 2026-12-17 |
 | 6 | [Finalists' refit](#stage-6--finalists-refit) | quick | [#11](https://github.com/pedrobtz/py-dazsubset/issues/11) | [#27](https://github.com/pedrobtz/py-dazsubset/pull/27) | 2026-12-17 |
-| 7 | [Search, result and the file](#stage-7--search-result-and-the-file) | full | [#12](https://github.com/pedrobtz/py-dazsubset/issues/12) | | |
+| 7 | [Search, result and the file](#stage-7--search-result-and-the-file) | full | [#12](https://github.com/pedrobtz/py-dazsubset/issues/12) | [#30](https://github.com/pedrobtz/py-dazsubset/pull/30) | 2026-12-17 |
 | 8 | [Examples and documentation site](#stage-8--examples-and-documentation-site) | quick | [#13](https://github.com/pedrobtz/py-dazsubset/issues/13) | | |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#14](https://github.com/pedrobtz/py-dazsubset/issues/14) | | |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#15](https://github.com/pedrobtz/py-dazsubset/issues/15) | | |

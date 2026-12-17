@@ -45,7 +45,10 @@ __all__ = [
     "NaiveEngine",
     "Ranking",
     "Reference",
+    "Run",
     "check_size",
+    "judge",
+    "make_contexts",
     "naive",
     "resolve",
 ]
@@ -313,14 +316,39 @@ def naive(
         Called as ``engine(moments, k, rules=None, top=50, variants=3, seed=0,
         allow_large=False)``.
     """
-    steps = {
-        "enumerate": _check_step("enumerate", enumerate),
-        "filter": _check_step("filter", filter),
-        "fit": _check_step("fit", fit),
-        "score": _check_step("score", score),
-        "keep": _check_step("keep", keep),
-    }
-    return NaiveEngine(steps, _integer(batch, "batch is the number of subsets per batch:", 1))
+    given = {"enumerate": enumerate, "filter": filter, "fit": fit, "score": score, "keep": keep}
+    steps = {kind: _check_step(kind, step) for kind, step in given.items()}
+    return NaiveEngine(
+        steps,
+        _integer(batch, "batch is the number of subsets per batch:", 1),
+        given=frozenset(kind for kind, step in given.items() if step is not None),
+    )
+
+
+@dataclass(frozen=True)
+class Run:
+    """What one search of the engine gives `ds.search` beyond the ranking (design §12).
+
+    Attributes
+    ----------
+    ranking : Ranking
+        The shortlist, rescored and ranked, as the engine's call returns it.
+    complete : bool
+        False when the search stopped early (Ctrl-C, design §12): the ranking holds
+        what the batches searched before it kept.
+    enumerated : int
+        The subsets the enumerate step gave, over every size.
+    total : int or None
+        The subsets counted before the search, None where a size is not counted.
+    rules : RuleSet
+        The rules bound to the moments, as the steps read them.
+    """
+
+    ranking: Ranking
+    complete: bool
+    enumerated: int
+    total: int | None
+    rules: Any
 
 
 class NaiveEngine:
@@ -328,9 +356,10 @@ class NaiveEngine:
 
     name = "naive"
 
-    def __init__(self, steps: dict[str, Any], batch: int):
+    def __init__(self, steps: dict[str, Any], batch: int, *, given: frozenset[str] = frozenset()):
         self._steps = steps
         self._batch = batch
+        self._given = given
 
     @property
     def steps(self) -> Mapping[str, Any]:
@@ -406,6 +435,40 @@ class NaiveEngine:
         RuleError
             Rules the candidates cannot hold (`ds.rules.ruleset`).
         """
+        return self._run(
+            moments,
+            k,
+            rules=rules,
+            top=top,
+            variants=variants,
+            seed=seed,
+            allow_large=allow_large,
+        ).ranking
+
+    def _run(
+        self,
+        moments: Moments,
+        k: Any,
+        *,
+        rules: Any = None,
+        top: int = 50,
+        variants: int = 3,
+        seed: int = 0,
+        allow_large: bool = False,
+        progress: Any = None,
+        stop: Any = None,
+    ) -> Run:
+        """The search of `__call__`, with what `ds.search` adds (design §12).
+
+        `progress`, when given, is called as ``progress(done, total)`` after each
+        batch: the subsets enumerated so far over every size, and the count made
+        before the search (None where a size is not counted). `stop`, when given, has
+        ``requested`` and ``forced``: the search ends before the next batch once
+        ``requested`` is true, and a `KeyboardInterrupt` raised by a batch ends it
+        too, unless ``forced``; either way the ranking is what the batches searched
+        before it kept, and ``complete`` is False. Without `stop`, a
+        `KeyboardInterrupt` propagates.
+        """
         if not isinstance(moments, Moments):
             raise TypeError(
                 f"the engine searches ds.Moments (ds.moments(space, df)), not {moments!r}"
@@ -420,31 +483,43 @@ class NaiveEngine:
 
         steps = dict(self._steps)
         steps["keep"] = copy.deepcopy(steps["keep"])  # each search starts afresh
-        base = Context(
-            moments=moments,
-            k=sizes[0],
-            sizes=sizes,
-            top=top,
-            variants=variants,
-            rng=np.random.default_rng(seed),
-            batch=self._batch,
-            rules=ruleset,
-            **context_arrays(moments),
+        contexts = make_contexts(
+            moments, sizes, ruleset, top=top, variants=variants, seed=seed, batch=self._batch
         )
-        contexts = [replace(base, k=size) for size in sizes]
+        base = contexts[0]
 
         counts: dict[int, int | None] = {}
         count = getattr(steps["enumerate"], "count", None)
         for ctx in contexts:
             counts[ctx.k] = count(ctx) if callable(count) else None
         check_size(counts, allow_large=allow_large)
+        known = list(counts.values())
+        total = None if None in known else sum(c for c in known if c is not None)
 
-        tallies = {
-            ctx.k: _Tally(ruleset.labels, custom_filter=_custom_filter(steps)) for ctx in contexts
-        }
-        for ctx in contexts:
-            for idx in _batches(steps["enumerate"], ctx):
-                _search(steps, Batch(idx=idx, k=idx.shape[1]), ctx, tallies[ctx.k])
+        custom_filter = _custom_filter(steps)
+        tallies = {ctx.k: _Tally(ruleset.labels, custom_filter=custom_filter) for ctx in contexts}
+        done = 0
+        complete = True
+        try:
+            for ctx in contexts:
+                for idx in _batches(steps["enumerate"], ctx):
+                    if stop is not None and stop.requested:
+                        complete = False
+                        break
+                    # A batch is counted once it has been through every step, so an
+                    # interrupted batch leaves the counts as they were.
+                    tally = _Tally(ruleset.labels, custom_filter=custom_filter)
+                    _search(steps, Batch(idx=idx, k=idx.shape[1]), ctx, tally)
+                    tallies[ctx.k].merge(tally)
+                    done += len(idx)
+                    if progress is not None:
+                        progress(done, total)
+                if not complete:
+                    break
+        except KeyboardInterrupt:
+            if stop is None or stop.forced:
+                raise
+            complete = False
 
         ranking = rescore(steps, contexts, MappingProxyType(counts))
         ranking = replace(
@@ -461,7 +536,78 @@ class NaiveEngine:
             )
         kept = out.k.tolist()
         attrition = {k: t.result(k, kept.count(k)) for k, t in tallies.items()}
-        return replace(out, attrition=MappingProxyType(attrition))
+        return Run(
+            ranking=replace(out, attrition=MappingProxyType(attrition)),
+            complete=complete,
+            enumerated=done,
+            total=total,
+            rules=ruleset,
+        )
+
+    def with_score(self, score: Any) -> NaiveEngine:
+        """The same engine with another score step (`ds.search`'s ``rank=``, design §12).
+
+        Refused when the engine was given its own score step: the ranking is then
+        given twice, and neither may silently replace the other.
+        """
+        if "score" in self._given:
+            raise ValueError(
+                f"the ranking is given twice: rank= and the engine's own score step "
+                f"{describe(self._steps['score'])}; give one of them"
+            )
+        steps = {kind: s for kind, s in self._steps.items() if kind in self._given}
+        return naive(**steps, score=score, batch=self._batch)
+
+
+def make_contexts(
+    moments: Moments,
+    sizes: Sequence[int],
+    ruleset: Any,
+    *,
+    top: int,
+    variants: int,
+    seed: int,
+    batch: int,
+) -> list[Context]:
+    """One `Context` per size, sharing one generator seeded with `seed` (design §6.3)."""
+    base = Context(
+        moments=moments,
+        k=sizes[0],
+        sizes=tuple(sizes),
+        top=top,
+        variants=variants,
+        rng=np.random.default_rng(seed),
+        batch=batch,
+        rules=ruleset,
+        **context_arrays(moments),
+    )
+    return [replace(base, k=size) for size in sizes]
+
+
+def judge(steps: Mapping[str, Any], row: Sequence[int], ctx: Context) -> tuple[str | None, Batch]:
+    """One subset through the rules, the filter, the fit and the score (`res.explain`).
+
+    Returns the label of the first data rule, filter or fit that rejects it, in the
+    order the attrition counts them (design §7.2), or None; and the batch of that one
+    row as far as it went (scored when nothing rejects it). The structural rules are
+    the caller's to check: the row must be admitted.
+    """
+    idx = readonly(np.array([list(row)], dtype=np.intp).reshape(1, len(row)))
+    batch = Batch(idx=idx, k=len(row))
+    code = int(ctx.rules.verdict(batch, ctx)[0])
+    if code == _rules.COLLINEAR:
+        return "collinear", batch
+    if code > 0:
+        return ctx.rules.labels[code - 1], batch
+    if code != 0:
+        raise ValueError("judge takes a subset the structural rules admit")
+    step = steps["filter"]
+    if not _is_builtin("filter", step) and not bool(_mask(step, batch, ctx)[0]):
+        return "filter", batch
+    out = _fitted(dict(steps), batch, ctx)
+    if not len(out.idx):
+        return "collinear", batch
+    return None, out
 
 
 # --- one batch -----------------------------------------------------------------------------
@@ -579,6 +725,14 @@ class _Tally:
             self.rejected["filter"] = 0
         self.collinear = 0
         self.scored = 0
+
+    def merge(self, other: _Tally) -> None:
+        """Add another tally's counts, of the same labels, to this one."""
+        self.admitted += other.admitted
+        for label, n in other.rejected.items():
+            self.rejected[label] += n
+        self.collinear += other.collinear
+        self.scored += other.scored
 
     def add(self, codes: np.ndarray) -> None:
         self.admitted += int((codes != _rules.NOT_ADMITTED).sum())
