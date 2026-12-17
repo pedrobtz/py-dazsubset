@@ -125,6 +125,21 @@ def test_tau_k_is_the_brute_force_count_under_the_structural_rules(seed, rules, 
         assert ranking.tau[k] == tau(space, data, k), f"k={k}"
 
 
+@pytest.mark.parametrize("one_per_base", [False, True])
+@pytest.mark.parametrize("required", [["a", "b"], ["a", "b", "c"], ["a", "c[t]", "b"]])
+def test_tau_k_counts_every_required_series(one_per_base, required):
+    # Mutation testing (Stage 9): two or three required series, each tracked by its
+    # own bit, against the brute-force count.
+    mom = frame_space(3)
+    space = rulebrute.Space.of(mom)
+    rules = [ds.require(r) for r in required] + ([ds.one_per_base()] if one_per_base else [])
+    data = [r.to_dict() for r in rules]
+    ranking = ds.engine.naive()(mom, k=(1, 4), rules=rules, top=1)
+    counts = {k: tau(space, data, k) for k in (1, 2, 3, 4)}
+    assert sum(counts.values()) > 0
+    assert dict(ranking.tau) == counts
+
+
 @given(
     seed=st.integers(0, 2**32 - 1),
     gamma=st.floats(0, 2),
@@ -210,8 +225,13 @@ def test_gamma_is_a_finite_number_of_at_least_0(gamma):
 def test_a_criterion_needs_more_rows_than_parameters():
     # n = 14, a constant and three fixed terms: 10 terms leave K = 14 = n, no residual.
     mom = arrays(9, 14, 10, 3)
-    with pytest.raises(ValueError, match=r"n = 14.*K = 14"):
+    with pytest.raises(ValueError, match=r"n = 14.*K = 14") as err:
         ds.engine.naive(score=ds.bic())(mom, k=10)
+    assert str(err.value) == (  # the whole message (mutation testing, Stage 9)
+        "a criterion needs more rows than coefficients: n = 14 rows and K = 14 coefficients "
+        "(10 terms, the constant and 3 fixed terms) leave no residual (design §8.1); search "
+        "smaller sizes"
+    )
     ranking = ds.engine.naive(score=ds.bic())(mom, k=9)  # K = 13 < n: scored
     assert len(ranking) > 0 and np.isfinite(ranking.score).all()
 

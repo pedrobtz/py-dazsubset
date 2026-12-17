@@ -368,6 +368,23 @@ def test_the_producer_and_the_inference_are_not_the_callers(key):
         f.to_dazmodel(provenance={key: "naive"})
 
 
+def test_a_name_alone_renames_the_model_and_provenance_must_be_a_mapping():
+    # Stage 9, coverage: a new name with the provenance as it was, and a provenance
+    # that is not a mapping refused by type, before any model is built.
+    df = frame(10, SERIES, n=60)
+    mom, ranking = _search(_space(), df)
+    f = ds.finalists(mom, df, ranking.leaders())[0]
+    model = f.to_dazmodel()
+    renamed = f.to_dazmodel("default_rate-2")
+    assert renamed.name == "default_rate-2"
+    assert renamed.id == model.id
+    expected = model.to_dict() | {"name": "default_rate-2"}
+    assert renamed.to_dict() == expected
+    for provenance in (["search", "x"], "search", 1):
+        with pytest.raises(TypeError, match="provenance is a mapping"):
+            f.to_dazmodel(provenance=provenance)
+
+
 # --- the covariance (#29) --------------------------------------------------------------------
 
 

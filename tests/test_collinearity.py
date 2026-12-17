@@ -229,3 +229,33 @@ def test_no_numpy_linalg_routine_touches_a_subsets_matrix(monkeypatch):
     fits = mom.fit_batch(np.array(list(itertools.combinations(range(mom.p), 3))))
     assert fits.ok.any() and not fits.ok.all()
     assert not mom.fit(triple).ok
+
+
+def test_the_refusal_of_a_fixed_term_names_the_first_below_tol_and_where():
+    # Mutation testing (Stage 9): the whole message, from the pivots the refusal is
+    # given. A pivot equal to tol passes (design §5.3), so the term after it is named.
+    X, y, F = brute.generate(5, n=30, p=2, f=2)
+    mom = ds.moments(space_of(2), frame_of(X, y, F))
+    with pytest.raises(ds.CandidatesError) as err:
+        mom._refuse_fixed(np.array([TOL, 2.5e-9]), TOL, True)
+    assert str(err.value) == (
+        "the fixed term f1[t] is collinear with the constant and the fixed terms before it "
+        "on the sample: its 1 - R² is 2.5e-09, below tol = 1e-08, so the fixed terms cannot "
+        "be partialled out"
+    )
+    assert err.value.series == "f1"
+    with pytest.raises(ds.CandidatesError) as err:
+        mom._refuse_fixed(np.array([0.0, np.nan]), TOL, False)
+    assert str(err.value) == (
+        "the fixed term f0[t] is collinear with the constant on the blocks given: its 1 - R² "
+        "is 0, below tol = 1e-08, so the fixed terms cannot be partialled out"
+    )
+    assert err.value.series == "f0"
+    # On the real paths: the sample, and a fold (test_a_fold_on_which_...).
+    F[:, 1] = F[:, 0]
+    with pytest.raises(ds.CandidatesError, match=r"before it on the sample: its 1 - R²"):
+        ds.moments(space_of(2), frame_of(X, y, F))
+    F[:, 1] = 0.0
+    F[25, 1] = 1.0
+    with pytest.raises(ds.CandidatesError, match=r"before it on the blocks given: its 1 - R² is "):
+        ds.moments(space_of(2), frame_of(X, y, F)).restrict(range(20))

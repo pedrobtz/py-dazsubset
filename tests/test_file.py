@@ -26,7 +26,7 @@ import pytest
 from test_search import run
 
 import dazsubset as ds
-from dazsubset import _audit, _search
+from dazsubset import _audit, _rules, _search
 
 
 def plain(x):
@@ -102,6 +102,26 @@ def test_set_search_holds_n_tau_and_the_counts(tmp_path):
         for k, a in r.attrition.items()
     }
     assert search["finalists"] == len(res)
+
+
+@pytest.mark.parametrize(("tau", "kind"), [(2**53 - 1, int), (2**53, float), (2**53 + 1, float)])
+def test_tau_is_an_exact_integer_below_2_53_and_a_float_from_there(
+    tmp_path, monkeypatch, tau, kind
+):
+    # dazmodel's canonical form refuses an integer of 2^53 or more, which binary64
+    # cannot hold (dazmodel §7.1), so set.search writes such a τ_k as a float
+    # (design §10.3; Stage 9, coverage). τ_k is counted, never enumerated: set here.
+    with pytest.raises(dm.ValidationError, match="2\\^53"):
+        dm.canonical({"tau": 2**53})
+    monkeypatch.setattr(_rules.RuleSet, "count", lambda self, k: tau)
+    _, path = saved(tmp_path, allow_large=True)
+    written = dm.load(path).set["search"]["tau"]
+    assert set(written) == {"1", "2"}
+    for value in written.values():
+        assert type(value) is kind
+        assert value == float(tau)
+        if kind is int:
+            assert value == tau
 
 
 def rows_on_disk(side, fmt):

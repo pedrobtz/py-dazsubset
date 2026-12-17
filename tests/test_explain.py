@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -26,6 +27,7 @@ from test_families import ranked
 from test_search import SERIES, data, declaration, run
 
 import dazsubset as ds
+from dazsubset import _fit
 
 TERMS = [
     name
@@ -217,6 +219,45 @@ def test_the_structural_rules_are_tried_in_a_fixed_order(given, model, name, whi
     assert e.reason.startswith("it ")
 
 
+@pytest.mark.parametrize(
+    ("given", "model", "reason"),
+    [
+        ([ds.require("c")], ["a[t]"], "it lacks a term of c, which require('c') asks for"),
+        (
+            [ds.require("b[t-1]")],
+            ["b[t]"],
+            "it lacks the term b[t-1], which require('b[t-1]') asks for",
+        ),
+        (
+            [ds.at_least(1, of=["c"])],
+            ["a[t]"],
+            "it holds 0 terms at_least(1, of=['c']) counts, fewer than 1",
+        ),
+        (
+            [ds.at_most(0, tag="rates")],
+            ["a[t]"],
+            "it holds 1 terms at_most(0, tag='rates') counts, more than 0",
+        ),
+        (
+            [ds.at_least(2, tag="housing")],
+            ["c[t]"],
+            "it holds 1 terms at_least(2, tag='housing') counts, fewer than 2",
+        ),
+        (
+            [ds.at_most(1, of=["a", "b"])],
+            ["a[t]", "b[t]"],
+            "it holds 2 terms at_most(1, of=['a', 'b']) counts, more than 1",
+        ),
+    ],
+)
+def test_a_structural_rejection_says_what_the_model_lacks_or_holds(given, model, reason):
+    # Mutation testing (Stage 9): the whole sentence, with the count the quota reads.
+    _, _, res = run(41, (1, 2), rules=given, top=1)
+    e = res.explain(model)
+    assert (e.status, e.rule) == ("rejected", given[0])
+    assert e.reason == reason
+
+
 def test_each_reason_says_why_with_the_numbers():
     rules = [ds.one_per_base(), ds.max_abs_corr(0.5), ds.max_vif(2.0), ds.exclude("c[t]")]
     _, _, res = run(42, (1, 2), rules=rules, signs={"a": 1}, top=2)
@@ -362,3 +403,102 @@ def test_without_families_a_model_is_a_finalist_or_kept_by_its_entry():
     later = res.explain(list(r.idx[2]))
     assert (later.status, later.rank, later.entry) == ("kept", None, 3)
     assert later.reason == "kept at entry 3"
+
+
+class RefusesC(ds.steps.Fit):
+    """OLS from the moments, with ``G_SS⁻¹``, refusing every model with c[t] (NaN rss)."""
+
+    def __call__(self, batch, ctx):
+        std = _fit.ols(ctx.G, ctx.c, ctx.s, ctx.n, batch.idx, ctx.tol, ginv=True)
+        c = ctx.names.index("c[t]")
+        rss = np.where((batch.idx == c).any(axis=1), np.nan, std.rss)
+        return ds.Fitted(beta=std.beta, rss=rss, ginv=std.ginv)
+
+
+class SeesGinv(ds.steps.EBIC):
+    """EBIC, recording the largest distance of each batch's ginv from ``inv(G_SS)``."""
+
+    seen: ClassVar[list] = []
+
+    def __call__(self, batch, ctx):
+        Gs = ctx.G[batch.idx[:, :, None], batch.idx[:, None, :]]
+        if len(batch.idx):
+            SeesGinv.seen.append(float(np.max(np.abs(batch.ginv - np.linalg.inv(Gs)))))
+        return super().__call__(batch, ctx)
+
+
+def test_a_model_a_custom_fit_step_refuses_is_rejected_by_the_fit_step():
+    # Stage 9, coverage. Oracle: the default engine's full list less the models with
+    # c[t], whose scores the custom step, the same OLS, leaves as they were.
+    keep = ds.engine.naive(keep=ds.steps.TopN())
+    _, _, full = run(51, (1, 2), engine=keep, top=1000)
+    SeesGinv.seen = []
+    refuses = ds.engine.naive(fit=RefusesC(), score=SeesGinv(), keep=ds.steps.TopN())
+    _, _, res = run(51, (1, 2), engine=refuses, top=1000)
+    # The rows the fit step kept reach the score step with their G_SS⁻¹.
+    assert SeesGinv.seen and max(SeesGinv.seen) < 1e-8
+    expected = [i for i, terms in enumerate(full.ranking.terms) if "c[t]" not in terms]
+    assert res.ranking.idx == tuple(full.ranking.idx[i] for i in expected)
+    np.testing.assert_array_equal(res.ranking.score, full.ranking.score[expected])
+    e = res.explain(["c[t]"])
+    assert (e.status, e.rejected_by, e.rule) == ("rejected", "collinear", None)
+    assert e.reason == "the fit step test_explain:RefusesC refuses it"
+    f = full.explain(["c[t]"])
+    assert f.status in ("finalist", "kept")
+
+
+def test_a_model_the_top_n_keep_step_did_not_keep_says_so():
+    # Stage 9, coverage. Oracle: the same search keeping every model, whose entry for
+    # the model holds its score.
+    engine = ds.engine.naive(keep=ds.steps.TopN())
+    _, _, res = run(52, (1, 2), engine=engine, top=2)
+    _, _, full = run(52, (1, 2), engine=engine, top=1000)
+    last = full.ranking.idx[-1]
+    assert last not in res.ranking.idx
+    e = res.explain(list(last))
+    assert (e.status, e.entry, e.rank, e.family) == ("not kept", None, None, None)
+    assert e.score == full.ranking.score[-1]
+    assert e.reason == (
+        f"it passes every rule, and scores {e.score:.6g}, but the keep step TopN() did not keep it"
+    )
+
+
+class Delegated(ds.steps.Keep):
+    """Families by delegation, not by subclassing, and an empty array among its kept."""
+
+    def __init__(self):
+        self.inner = ds.steps.Families()
+
+    def __call__(self, batch, ctx):
+        return self.inner(batch, ctx)
+
+    def kept(self):
+        return [np.zeros((0, 1), dtype=np.intp), *self.inner.kept()]
+
+    def shortlist(self, ranking, ctx):
+        return self.inner.shortlist(ranking, ctx)
+
+    def to_dict(self):
+        return {}
+
+
+def test_a_custom_keep_step_with_families_is_explained_as_families_are():
+    # Stage 9, coverage: a keep step that forms families without being ds.steps.Families
+    # (the search's top and variants then say how many it keeps), and an empty array
+    # among the subsets it kept, which the rescoring skips. Oracle: the same search
+    # with ds.steps.Families itself.
+    _, _, ref = run(53, (1, 2), top=2, variants=1)
+    _, _, res = run(53, (1, 2), engine=ds.engine.naive(keep=Delegated()), top=2, variants=1)
+    assert res.ranking.idx == ref.ranking.idx
+    assert res.ranking.family.tolist() == ref.ranking.family.tolist()
+    reasons = []
+    for terms in (["a[t]"], ["b[t]"], ["c[t]"], ["a[t-1]"], ["b[t-1]"], ["c[t-1]"]):
+        e, f = res.explain(terms), ref.explain(terms)
+        assert (e.status, e.reason) == (f.status, f.reason)
+        if e.status == "not kept":
+            reasons.append(e.reason)
+    assert reasons
+    for reason in reasons:
+        assert reason.endswith(", but its family is not among the best 2") or (
+            "keeps its best 1 members, which score better" in reason
+        )

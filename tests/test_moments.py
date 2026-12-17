@@ -349,6 +349,34 @@ def test_a_fit_with_no_residual_degree_of_freedom_is_exact_and_has_no_sigma2():
     assert np.isnan(fit.sigma2) and np.isnan(fit.cov).all()
 
 
+def test_a_fit_with_one_residual_degree_of_freedom_has_statsmodels_sigma2_and_cov():
+    # Mutation testing (Stage 9): n = k + 2 + f, the smallest sample with a sigma2.
+    X, y, F = brute.generate(3, n=7, p=4, f=1)
+    mom = ds.moments(space_of(1), frame_of(X, y, F))
+    fit = mom.fit([0, 1, 2, 3])
+    res = sm.OLS(y, brute.design(X, (0, 1, 2, 3), F)).fit()
+    assert fit.ok and fit.df_resid == 1 == res.df_resid
+    assert fit.sigma2 == pytest.approx(res.scale, rel=1e-8)
+    np.testing.assert_allclose(fit.cov, res.cov_params()[2:, 2:], rtol=1e-7)
+
+
+def test_the_empty_subset_fits_a_target_the_fixed_terms_nearly_explain():
+    # Mutation testing (Stage 9): the fixed terms leave the target an RSS far below 1 on
+    # the standardised scale, which the empty subset's fit keeps as it is.
+    X, y, F = brute.generate(5, n=25, p=2, f=1)
+    y = 2.0 * F[:, 0] + 1e-3 * np.random.default_rng(5).standard_normal(25)
+    mom = ds.moments(space_of(1), frame_of(X, y, F))
+    assert mom.s < 1e-3
+    res = sm.OLS(y, np.column_stack([np.ones(25), F])).fit()
+    assert mom.fit([]).rss == pytest.approx(res.ssr, rel=1e-8)
+
+
+def test_moments_refuse_what_is_not_a_declaration_naming_its_type():
+    with pytest.raises(TypeError) as err:
+        ds.moments("y", pd.DataFrame())
+    assert str(err.value) == "moments takes a ds.Candidates declaration and a frame, not str"
+
+
 # --- folds --------------------------------------------------------------------------------
 
 
@@ -647,3 +675,67 @@ def test_a_block_is_one_position_of_the_sample(b):
     mom = generated(1, n=20, p=3, f=0)
     with pytest.raises((TypeError, ValueError), match="block"):
         mom.block(b)
+
+
+@pytest.mark.parametrize(
+    ("call", "error", "message"),
+    [
+        (
+            lambda m: m.fit("x0[t]"),
+            TypeError,
+            "a subset is a sequence of terms (positions or names), not 'x0[t]'; one term is a "
+            "list of one",
+        ),
+        (
+            lambda m: m.fit([0, "x1[t]", 1]),
+            ValueError,
+            "a subset holds each term once: x1[t] twice ('x1[t]', 1)",
+        ),
+        (lambda m: m.fit([3]), ValueError, "position 3 is not a candidate term's, 0 to 2"),
+        (
+            lambda m: m.fit_batch([[0, 3]]),
+            ValueError,
+            "position 3 is not a candidate term's, 0 to 2",
+        ),
+        (
+            lambda m: m.fit_batch([[0, 2], [0, 1], [2, 1], [1, 1]]),
+            ValueError,
+            "a subset holds each term once: row 3, [1, 1], twice",
+        ),
+        (
+            lambda m: m.fit_batch([[2, 0, 1], [0, 1, 1]]),
+            ValueError,
+            "a subset holds each term once: row 1, [0, 1, 1], twice",
+        ),
+        (lambda m: m.union([]), ValueError, "a union of blocks holds at least one block"),
+        (
+            lambda m: m.union([20]),
+            ValueError,
+            "block 20 is not a position in the sample, 0 to 19",
+        ),
+        (
+            lambda m: m.restrict([0, 3, 3]),
+            ValueError,
+            "a union holds each block once: block 3 twice",
+        ),
+        (
+            lambda m: m.block(20),
+            ValueError,
+            "block 20 is not a position in the sample, 0 to 19",
+        ),
+    ],
+)
+def test_each_refusal_names_what_was_given_and_what_is_allowed(call, error, message):
+    # Mutation testing (Stage 9): the whole message, with its range of positions. A
+    # repeat that is not the first term sorted is found too.
+    mom = generated(1, n=20, p=3, f=0)
+    with pytest.raises(error) as err:
+        call(mom)
+    assert str(err.value) == message
+
+
+def test_the_repr_says_the_rows_and_how_many_blocks_of_the_sample():
+    mom = generated(1, n=20, p=3, f=1)
+    assert repr(mom) == "<Moments y[t]: 3 terms, 1 fixed, n=20>"
+    assert repr(mom.restrict(range(5))) == "<Moments y[t]: 3 terms, 1 fixed, n=5 of 20 blocks>"
+    assert repr(mom.restrict(range(20))) == "<Moments y[t]: 3 terms, 1 fixed, n=20>"

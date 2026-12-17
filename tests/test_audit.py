@@ -211,6 +211,30 @@ def test_the_batch_size_reaches_set_run_but_neither_id(batch):
     assert [m.id for m in ma] == [m.id for m in mb]
 
 
+def test_a_package_that_is_not_installed_has_no_version_in_set_run(monkeypatch):
+    # Stage 9, coverage: pyarrow is optional (design §10.3). Oracle: importlib.metadata
+    # for the others; set.run is not hashed, so the search id does not move.
+    from importlib import metadata
+
+    from dazsubset import _search
+
+    _, _, before = run(33, 1, top=1)
+    real = metadata.version
+
+    def version(name):
+        if name == "pyarrow":
+            raise metadata.PackageNotFoundError(name)
+        return real(name)
+
+    monkeypatch.setattr(_search.metadata, "version", version)
+    _, _, res = run(33, 1, top=1)
+    versions = res.run["versions"]
+    assert versions["pyarrow"] is None
+    for name in ("dazsubset", "dazmodel", "numpy", "pandas", "statsmodels"):
+        assert versions[name] == real(name)
+    assert res.id == before.id
+
+
 def test_set_run_holds_the_versions_the_engine_and_the_timing():
     _, _, res = run(33, 1, top=1)
     r = res.run
