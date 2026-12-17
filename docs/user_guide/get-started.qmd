@@ -36,10 +36,11 @@ space = ds.Candidates(
 `search` scores every subset of each size from moments computed once on
 one common sample, so the data is read once however many subsets there
 are. The declaration holds no data, so the same one serves next
-quarter.
+quarter. An expected sign holds only where its series enters a model
+once, so a space with signs searches one term per series.
 
 ```python
-res = ds.search(space, df, k=(1, 4))
+res = ds.search(space, df, k=(1, 4), rules=[ds.one_per_base()])
 space.bind(df).sample               # start, end and n of the common sample
 res.table()                         # rank, terms, scores, flags
 res[0].to_statsmodels().summary()   # the best model, refitted by statsmodels

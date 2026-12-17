@@ -323,10 +323,11 @@ on an untested matrix.
 
 The same pivot is the VIF of the added term, `1/d_j`, so `max_vif(v)`
 prunes a prefix with `d_j < 1/v` and checks the other terms' VIFs at the
-leaf. The pairwise correlation table that `max_abs_corr` reads is G / n
-itself when there are no fixed terms; with them, G has the fixed terms
-partialled out (§5.1), so G / n is not that table, and the rule settles
-which one it reads (§7.2).
+leaf. `max_abs_corr` reads the candidates' partial correlations given
+the constant and the fixed terms, `G_ij / √(G_ii G_jj)` on the search
+sample, which is G / n only when there are no fixed terms; it is
+pairwise, so it prunes a prefix, and a term with a pivot below `tol` has
+no entry, since the pivot test refuses it (D28).
 
 Settled 2026-12-17 (Stage 2):
 
@@ -508,7 +509,8 @@ Rules for steps:
 - **Custom steps run in the naive engine only.** A custom step with
   `engine="compiled"` is an error naming the step, never a silent
   fallback: a Python callback from a threaded kernel at 20 M leaves per
-  second is not workable. `ds.custom(fn)` (§7.2) is a custom `filter`.
+  second is not workable. `ds.custom(fn)` (§7.2) is a rule with a
+  filter's signature, recorded among the rules.
 - **Every step is recorded.** `set.search.steps` lists the five steps: a
   built-in step by name and parameters, a custom one by `module:qualname`,
   the SHA-256 of its source where `inspect` can read it, and its
@@ -531,12 +533,12 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   `engine(mom, k, top=50, seed=0, allow_large=False)`: `k` a size or a
   pair (lo, hi), both included, sizes from 1; it returns a `Ranking`
   (`idx`, `terms`, `k`, `score`, `rss` on the caller's scale, `counts`
-  per size; `by_size(k)`, `take(positions)`). `rules=` (§12) arrives
-  with the rules (Stage 4). `top` is a call argument, as §12 has it, and
-  reaches the keep step as `ctx.top`. The batch size is the engine's,
-  never a step parameter: it does not change the result, and it goes to
-  the unhashed `set.run` (§10.2). Reason: the search id must not change
-  with the batch size (§10.3).
+  per size; `by_size(k)`, `take(positions)`). `rules=` (§12) is a call
+  argument since Stage 4 (§7.2, "Settled"). `top` is a call argument, as
+  §12 has it, and reaches the keep step as `ctx.top`. The batch size is
+  the engine's, never a step parameter: it does not change the result,
+  and it goes to the unhashed `set.run` (§10.2). Reason: the search id
+  must not change with the batch size (§10.3).
 - **The context** is one frozen `Context` per size: `moments` (and
   through it `G`, `c`, `s`, `n`, `p`, `tol`, `blocks`, `terms`, `names`),
   `k`, `sizes`, `top`, `batch`, `rng` (one generator seeded with `seed`,
@@ -568,8 +570,8 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   lexicographic index. Reason: anchoring at the best score makes the
   groups a function of the scores, not of a chain of near ties, and the
   order of the rows rescored cannot depend on how they were batched.
-- **The Stage 3 defaults.** `Combinations(one_per_base=False)` (§6.4),
-  `Rules()` (no rules until Stage 4: it admits every subset), `OLS()`,
+- **The Stage 3 defaults.** `Combinations()` (§6.4; until Stage 4 it took
+  `one_per_base`, now a rule), `Rules()` (the rules, §7.2), `OLS()`,
   `RSS()`, a provisional score comparable within one size only, and
   `TopN()`, the best `ctx.top` of each size, holding 2 × `ctx.top` by
   score and then lexicographic index while it runs. Stage 5 replaces the
@@ -584,9 +586,27 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   `to_dict()` is the instance's public attributes.
 - **The compiled engine in 0.1.** `engine="compiled"` is a `ValueError`
   saying it is 0.3's; given a custom step (a custom engine step, or a
-  rule's `ds.custom` from Stage 4), the error names it by
+  `ds.custom` rule), the error names it by
   `module:qualname`. The private `dazsubset._engine.resolve` holds this
   for `ds.search` (Stage 7).
+
+Settled 2026-12-17 (Stage 4):
+
+- **The rules always hold.** The engine applies them to every batch
+  through `ctx.rules.verdict` (the default filter, `ds.steps.Rules`, is
+  that verdict as a mask), and a custom `filter` step runs after them, on
+  the subsets they admit: it narrows the search and never switches a
+  rule off. Reason: a house rule is an extra rule, and a filter that
+  silently dropped `require` or the signs would change the search
+  without saying so.
+- **The context** gains `rules`, a `ds.rules.RuleSet`: the rules bound
+  to the terms, with `required`, `excluded`, `searchable` (the terms the
+  enumeration chooses from), `one_per_base`, `sign` (in force), `labels`,
+  `admits`, `count` and `verdict`. A custom enumeration reads them.
+- **Required terms** are added by the engine to every row an enumerate
+  step yields, so a batch's rows hold `ctx.k` searched terms and the
+  required ones, `Batch.k` counting both, while `ctx.k` and
+  `Ranking.k` count the searched terms only (§8.1).
 
 ### 6.4 The size of the search
 
@@ -616,8 +636,17 @@ Settled 2026-12-17 (Stage 3):
   `Combinations` counts from the series' sizes alone: C(p, k), or under
   `one_per_base` the k-th elementary symmetric sum of the sizes, as
   exact integers. The limit is inclusive: exactly 1e9 subsets run.
-- **`one_per_base`** is a parameter of `ds.steps.Combinations` until
-  the rule exists (Stage 4), which then sets it.
+- **`one_per_base`** was a parameter of `ds.steps.Combinations` until
+  the rule existed; since Stage 4 `Combinations()` takes no parameter
+  and reads `ctx.rules`.
+- **Under the structural rules** (Stage 4), `Combinations` chooses from
+  the searchable terms and yields only the families the quotas and the
+  required series admit, so it enumerates exactly the class §8.1's τ_k
+  counts, and `count(ctx)` is `ctx.rules.count(k)`: a count over the
+  series of how many terms each gives, tracking the size, each quota's
+  count and the required series met, exact and without enumerating.
+  Reason: the refusal and τ_k count the subsets the structural rules
+  admit (§6.4, §8.1), not the unrestricted space.
 - **Base-first order.** `Combinations` goes by the number of series r,
   then each way of spreading k terms over r series, then each set of r
   series in name order, then the combinations of their terms; with
@@ -723,8 +752,8 @@ Settled 2026-12-17 (Stage 1), where this section left the API open:
 | `one_per_base()` | At most one term of each series | Enumeration (§6.4) |
 | `at_least(m, tag= or of=)` | At least one rates term | Prefix pruning and final check |
 | `at_most(m, tag= or of=)` | At most 2 housing terms; `at_most(1, of=["gdp", "gdi"])` excludes the pair | Prefix pruning |
-| `max_abs_corr(r)` | No two terms with abs(corr) > 0.8 | Prefix pruning (G / n) |
-| `max_vif(v)` | Max VIF < 5 | Prefix pruning (pivot) and leaf (§5.3) |
+| `max_abs_corr(r)` | No two terms with abs(corr) > 0.8 | Prefix pruning (partial correlation given the fixed terms, §5.3) |
+| `max_vif(v)` | No term with a VIF above 5 | Prefix pruning (pivot) and leaf (§5.3) |
 | Signs (§7.1) | Unemployment coefficient > 0 for default rates | Leaf |
 | `max_p(0.05)` (0.2) | Every searched term significant: two-sided normal p from the HAC covariance, as `dazflow` gates (`build.py:146`, `484`) | Finalists (§8.2) |
 | `sign_stable(window=)` (0.2) | Sign unchanged in rolling or expanding windows | Finalists (§8.2) |
@@ -749,11 +778,86 @@ rules = [
 ```
 
 Rules are pure data: each serialises to a small JSON object
-(`{"rule": "max_abs_corr", "value": 0.8}`), stored in `set.search`, so a
-search reruns from its file and its data (§10.3). `ds.custom(fn)` is the
-escape hatch: `fn(batch, ctx)` returns a boolean mask (§6.3), it runs in
-the naive engine only, and the search it is in is not replayable from
-the file alone.
+(`{"rule": "max_abs_corr", "value": 0.8, "given": "fixed"}`; a later
+`"given": "none"` can be added without changing existing ids), stored
+in `set.search`, so a search reruns from its file and its data (§10.3).
+`ds.custom(fn)` is the escape hatch: `fn(batch, ctx)` returns a boolean
+mask (§6.3), it runs in the naive engine only, and the search it is in
+is not replayable from the file alone.
+
+Settled 2026-12-17 (Stage 4), where this section left the API open:
+
+- **Names.** The constructors are at the top level (`ds.require`,
+  `ds.exclude`, `ds.one_per_base`, `ds.at_least`, `ds.at_most`,
+  `ds.max_abs_corr`, `ds.max_vif`, `ds.sign`, `ds.custom`), each giving
+  a frozen object of `ds.rules` (`Require`, `Exclude`, `OnePerBase`,
+  `AtLeast`, `AtMost`, `MaxAbsCorr`, `MaxVIF`, `Sign`, `Custom`, all
+  `ds.rules.Rule`); `ds.rule_from_dict` reads one back. A value a rule
+  refuses, and a rule the candidates cannot hold, is `ds.RuleError`, a
+  `ValueError` with a `series` attribute (the series, term or tag at
+  fault, or None). Reason: one exception for the rules, as
+  `CandidatesError` is for the declaration.
+- **The JSON objects:** `{"rule": "require", "name"}`, `{"rule":
+  "exclude", "name"}`, `{"rule": "one_per_base"}`, `{"rule":
+  "at_least" | "at_most", "value", "tag"}` or `{..., "of": [series,
+  sorted]}`, `{"rule": "max_abs_corr", "value", "given": "fixed"}`,
+  `{"rule": "max_vif", "value"}`, `{"rule": "sign", "series", "sign",
+  "chain"}` (`null` for every form, otherwise `dazmodel` operation
+  objects, as `Candidates.to_dict` writes chains) and `{"rule":
+  "custom", "custom": "module:qualname", "sha256"}`, the step record's
+  form (§6.3). `rule_from_dict` refuses unknown and missing keys, and
+  rebuilds a custom rule by importing it, refusing it when its source's
+  SHA-256 differs. Values are numbers (`value` a float for the two
+  thresholds, an integer for quotas), so equal rules have equal JSON.
+- **Names resolve at the search.** A rule names series and terms (in
+  `dazmodel`'s equation form), not positions; the engine binds them to
+  the moments' terms, and refuses by name a series, term, tag or chain
+  the candidates lack, and a name that is both a series and a term.
+  `require(series)` admits a model with any term of the series, one of
+  its k; `require(term)` puts the term in every model and, as §8.1 says,
+  not in k. `of=` lists series. A quota counts the required terms. On
+  moments already bound, `exclude` keeps a term out of every model; it
+  does not give back the periods the series cost the common sample.
+- **Contradictions are refused:** a required term excluded, a required
+  series whose every term is excluded, two required terms of one series
+  under `one_per_base`, a rule given twice, two `max_abs_corr` or two
+  `max_vif`, and two `sign` rules for one series and form. A quota no
+  model meets admits nothing; it is not an error.
+- **Limits.** `max_abs_corr(r)`, r from 0 to 1, rejects a pair above r:
+  a correlation of exactly r passes. `max_vif(v)`, v of 1 or more and
+  finite, rejects a term whose VIF, `n (G_SS⁻¹)_jj`, is above v
+  (statsmodels' `variance_inflation_factor` in the design `[1, F,
+  X_S]`): a VIF of exactly v passes, as §5.3's `d_j < 1/v` prunes.
+  Quotas take integers from 0. Reason: §7.2's examples read "above".
+- **Signs.** The declaration's signs (§7.1) hold in every search; a
+  `sign(series, s)` rule overrides the series and `sign(series, s,
+  chain=)` one form of it, the form's override winning whatever the
+  order. A sign is checked as `estimate × sign > 0` on the OLS fit from
+  the moments, the fit the file writes (§10.1), whatever the fit step.
+  "May enter the model more than once" is read exactly: the most terms
+  of the series one model can hold (its required terms, plus its
+  searchable ones up to the largest k, at most one under
+  `one_per_base`, at most m under an `at_most(m)` that counts it) is two
+  or more; such a sign is refused, naming the series.
+- **The order of rejection** is fixed, not the order given: the
+  structural rules define what is admitted; then `max_abs_corr`, the
+  `custom` rules in the order given, the pivot test (collinear),
+  `max_vif` and the signs; then a custom filter step; then the fit's
+  refusal. A subset is counted by the first that rejects it. The pivot
+  test is run with the rules when `max_vif` or a sign needs the fit, so
+  a collinear subset is then counted before the filter step; otherwise
+  the fit refuses it after the filter. Reason: cheap tests before the
+  fit, as the compiled engine checks a node (§6.2), and a rule that
+  reads β cannot judge a subset whose β the pivot test refuses.
+- **Attrition** is `Ranking.attrition`, per size a frozen
+  `ds.engine.Attrition`: `admitted` (the subsets the structural rules
+  admit, as enumerated), `rejected` (each data rule by its label,
+  `max_abs_corr`, `custom:<module>:<qualname>`, `max_vif`, `signs`,
+  then `filter` for a custom filter step, every rule in force listed,
+  zeros included), `collinear`, `scored` and `kept` (the shortlist's
+  subsets of that size), with `to_dict()` for `set.search.counts`
+  (§10.3). `admitted = Σ rejected + collinear + scored` for every size.
+  Reason: the identity is what a reviewer checks first.
 
 ## 8. Evaluation, ranking and validation
 
@@ -1081,7 +1185,8 @@ included, for production (dazmodel §5.6).
   the differences, as `dazflow`'s replay does (dazflow §10.1).
 - **Attrition.** `set.search.counts`, per size: subsets admitted by the
   structural rules, rejected by each rule, rejected as collinear,
-  scored, kept. `res.explain(terms)` fits that one model and gives its
+  scored, kept, in the order of §7.2 ("Settled", Stage 4).
+  `res.explain(terms)` fits that one model and gives its
   score, its rank if it was scored, and the first rule that rejects it:
   the answer to "why is this model not in the list".
 - **The sidecar.** `res.save(path)` writes the file and
@@ -1467,6 +1572,25 @@ Each decision has its date and, where it came from the review of
   size is the engine's and is not recorded with the steps (§6.3, §6.4,
   "Settled"). A function cannot hand back what it kept, and an order
   that depended on the batching would break the search id (§10.3).
+- **D28 (2026-12-17, Stage 4), max_abs_corr metric:** the partial
+  correlation of two candidates given the constant and the fixed terms,
+  `G_ij / √(G_ii G_jj)`, recorded as `"given": "fixed"`; the estimates
+  see only the variation the fixed terms leave, so a shared trend or
+  dummy is not duplication, and the rule then agrees with `max_vif`'s
+  pivot; the plain table is reported, not enforced (§5.3, §7.2).
+  Evidence (n = 80): two trending terms with independent cycles, trend
+  fixed: plain +0.889, partial −0.056. Shared cycle, opposite trends:
+  plain −0.785, partial +0.999 (G / n gave 0.107: not a correlation).
+  Near duplicates: plain +0.999, partial +0.985. Both near the trend:
+  plain 1.000, partial 0.030, caught by `max_vif` or the pivot instead.
+- **D29 (2026-12-17, Stage 4), the rules' protocol:** the engine always
+  applies the rules, a custom filter step after them; rejections are
+  counted in a fixed order (`max_abs_corr`, custom rules, collinear,
+  `max_vif`, signs, the filter step); required terms are added to every
+  row and not counted in k; thresholds pass at equality; a sign is
+  refused exactly where its series can enter one model twice (§6.3,
+  §6.4, §7.2, "Settled"). A filter that replaced the rules, or an order
+  that followed the list, would make the same rules count differently.
 
 ## 16. Roadmap
 

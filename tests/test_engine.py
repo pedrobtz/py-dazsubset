@@ -119,8 +119,8 @@ def test_the_ranked_list_equals_brute_force_with_several_terms_per_series(
     def admit(subset):
         return not one_per_base or len({series[j] for j in subset}) == len(subset)
 
-    engine = ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=one_per_base))
-    ranking = engine(mom, k=(1, 3), top=top)
+    rules = [ds.one_per_base()] if one_per_base else []
+    ranking = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=top)
     assert_ranking_is_brute(ranking, brute_lists(X, y, F, range(1, 4), top, admit), X, y, F)
 
 

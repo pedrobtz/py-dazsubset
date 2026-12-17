@@ -9,9 +9,9 @@ from the rescored list (`shortlist`).
 
 The defaults put together are the reference engine of design §6.1:
 
-- `Combinations`: every subset of size k, base first (design §6.4), indices built
-  in NumPy; optionally one term per series.
-- `Rules`: the rules of design §7.2. Stage 3 has none, so it admits every subset.
+- `Combinations`: every subset of size k the structural rules admit (design §6.4,
+  §7.2), base first, indices built in NumPy.
+- `Rules`: the rules of design §7.2 (``ctx.rules``) as a filter.
 - `OLS`: the fit from the moments, through the batched Cholesky with the pivot test
   (design §5.3); a collinear subset is refused, its RSS NaN.
 - `RSS`: the provisional score, comparable within one size only; Stage 5 brings the
@@ -35,6 +35,7 @@ from dazsubset._fit import ols, readonly
 if TYPE_CHECKING:
     from dazsubset._engine import Ranking
     from dazsubset._moments import Moments
+    from dazsubset._rules import RuleSet
     from dazsubset._space import Term
 
 __all__ = [
@@ -69,7 +70,8 @@ class Context:
         The moments the search runs on; `G`, `c`, `s`, `n`, `p`, `tol`, `blocks`,
         `terms` and `names` are read through to it.
     k : int
-        The subset size of the batches in hand.
+        The subset size of the batches in hand: the searched terms, not counting the
+        required ones (design §8.1), which every row of a batch also holds.
     sizes : tuple of int
         Every size the search covers, in the order it covers them.
     top : int
@@ -92,6 +94,10 @@ class Context:
         Shape (p,): the expected sign of each term's series, -1, 0 or 1.
     tags : Mapping of str to numpy.ndarray of bool
         For each tag, which terms carry it, shape (p,).
+    rules : RuleSet
+        The search's rules bound to its terms (design §7.2): the required and
+        excluded terms, the terms the enumeration chooses from (`searchable`), the
+        signs in force, `admits`, `count` and `verdict`.
     """
 
     moments: Moments
@@ -106,6 +112,7 @@ class Context:
     chain: np.ndarray
     sign: np.ndarray
     tags: Mapping[str, np.ndarray]
+    rules: RuleSet
 
     @property
     def G(self) -> np.ndarray:
@@ -165,9 +172,10 @@ class Batch:
     Attributes
     ----------
     idx : numpy.ndarray of int
-        Shape (B, k): one subset per row, positions in `ctx.terms`, ascending.
+        Shape (B, k): one subset per row, positions in `ctx.terms`, ascending, the
+        required terms included.
     k : int
-        The subset size.
+        The number of terms in each row: ``ctx.k`` plus the required terms.
     mask : numpy.ndarray of bool or None
         The filter's verdict on the rows the enumeration gave, before they were
         narrowed to the rows it admitted.
@@ -358,35 +366,28 @@ def _combinations(m: int, r: int, chunk: int) -> Iterator[np.ndarray]:
 
 
 class Combinations(Enumerate):
-    """Every subset of size ``ctx.k``, base first (design §6.4, D18).
+    """Every subset of size ``ctx.k`` the structural rules admit, base first (design §6.4, D18).
 
-    Families of series come first, then the variants inside each: for each number of
-    series r, each way of spreading the k terms over r series, and each set of r
-    series in name order, the combinations of their terms. The indices are built in
-    NumPy and yielded in batches of ``ctx.batch`` rows, the last one shorter.
-
-    Parameters
-    ----------
-    one_per_base : bool, default False
-        At most one term of each series (the `one_per_base` rule of design §7.2,
-        enforced here at the enumeration).
+    It chooses from ``ctx.rules.searchable`` (not excluded, not required, and under
+    `one_per_base` not of a series with a required term) and yields only the
+    families of series the quotas and required series admit, so its count is the
+    class of subsets searched (design §8.1). Families of series come first, then the
+    variants inside each: for each number of series r, each way of spreading the k
+    terms over r series, and each set of r series in name order, the combinations of
+    their terms. The indices are built in NumPy and yielded in batches of
+    ``ctx.batch`` rows, the last one shorter. The engine adds the required terms to
+    each row.
     """
-
-    def __init__(self, one_per_base: bool = False):
-        if not isinstance(one_per_base, bool):
-            raise TypeError(f"one_per_base is True or False, not {one_per_base!r}")
-        self.one_per_base = one_per_base
 
     def count(self, ctx: Context) -> int:
         """The number of subsets of size ``ctx.k`` it yields, from the series' sizes."""
-        sizes = np.bincount(ctx.base).tolist() if len(ctx.base) else []
-        return count_subsets(sizes, ctx.k, one_per_base=self.one_per_base)
+        return ctx.rules.count(ctx.k)
 
     def __call__(self, ctx: Context) -> Iterator[np.ndarray]:
         k, batch = ctx.k, ctx.batch
         out = np.empty((batch, k), dtype=np.intp)
         fill = 0
-        for rows in self._rows(ctx.base, k, batch):
+        for rows in self._rows(ctx, k, batch):
             at = 0
             while at < len(rows):
                 take = min(batch - fill, len(rows) - at)
@@ -400,10 +401,15 @@ class Combinations(Enumerate):
         if fill:
             yield out[:fill]
 
-    def _rows(self, base: np.ndarray, k: int, chunk: int) -> Iterator[np.ndarray]:
+    def _rows(self, ctx: Context, k: int, chunk: int) -> Iterator[np.ndarray]:
         """The subsets, family by family, in arrays of at most about `chunk` rows."""
-        m = int(base.max()) + 1 if len(base) else 0
-        positions = [np.flatnonzero(base == b) for b in range(m)]
+        rules = ctx.rules
+        base, searchable = ctx.base, rules.searchable
+        bases = np.unique(base[searchable]) if len(base) else np.zeros(0, dtype=np.intp)
+        m = len(bases)
+        positions = [np.flatnonzero((base == b) & searchable) for b in bases]
+        if not m:
+            return
         # For c terms of a series: every c-combination of its terms, in one flat table,
         # with each series' first row and number of rows in it.
         tables: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -419,14 +425,14 @@ class Combinations(Enumerate):
                 tables[c] = (np.concatenate(rows), starts, counts)
             return tables[c]
 
-        parts = range(k, k + 1) if self.one_per_base else range(1, k + 1)
+        parts = range(k, k + 1) if rules.one_per_base else range(1, k + 1)
         for r in parts:
             for comp in _compositions(k, r):
                 flat = [table(c) for c in comp]
                 for families in _combinations(m, r, max(1, chunk // 8)):
                     radix = np.stack([flat[i][2][families[:, i]] for i in range(r)], axis=1)
                     per = np.prod(radix, axis=1)
-                    live = per > 0
+                    live = (per > 0) & rules.families(bases, families, comp)
                     if not live.all():
                         families, radix, per = families[live], radix[live], per[live]
                     if not len(per):
@@ -448,10 +454,16 @@ class Combinations(Enumerate):
 
 
 class Rules(Filter):
-    """The rules of design §7.2 as a filter. Stage 3 has no rules: it admits every subset."""
+    """The rules of design §7.2 (``ctx.rules``) as a filter: True for a subset they all pass.
+
+    The engine always applies the rules, through ``ctx.rules.verdict``, which also
+    says which rule rejects each subset (the attrition counts, design §10.3); a
+    custom filter step runs after them, on the subsets they admit, so it narrows the
+    search and never switches a rule off.
+    """
 
     def __call__(self, batch: Batch, ctx: Context) -> np.ndarray:
-        return np.ones(len(batch.idx), dtype=bool)
+        return ctx.rules.verdict(batch, ctx) == 0
 
 
 class OLS(Fit):

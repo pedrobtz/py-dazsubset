@@ -2,14 +2,17 @@
 
 - `naive(enumerate=, filter=, fit=, score=, keep=, batch=)` puts the five steps of
   `dazsubset.steps` together, each defaulting to the package's own; called on
-  `ds.Moments` with a size or sizes `k`, it returns a `Ranking`.
+  `ds.Moments` with a size or sizes `k` and the rules (design §7.2), it returns a
+  `Ranking`.
 - `NaiveEngine` is what `naive` returns; `to_dict()` gives the step records of
   ``set.search.steps`` and whether the search replays (design §6.3).
-- `Ranking` is the rescored, ranked shortlist.
+- `Ranking` is the rescored, ranked shortlist, with its `Attrition` per size: the
+  subsets the structural rules admitted, those each rule rejected, the collinear
+  ones, those scored and those kept (design §10.3).
 
 The compiled engine is 0.3's (design §6.2).
 """
 
-from dazsubset._engine import NaiveEngine, Ranking, naive
+from dazsubset._engine import Attrition, NaiveEngine, Ranking, naive
 
-__all__ = ["NaiveEngine", "Ranking", "naive"]
+__all__ = ["Attrition", "NaiveEngine", "Ranking", "naive"]
