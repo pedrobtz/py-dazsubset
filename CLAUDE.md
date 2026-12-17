@@ -213,7 +213,9 @@ All are fixed by the design; each breaks a promise the package makes.
 - **Stage 1 never supplies numbers to the file.** Finalists are refitted
   by statsmodels OLS with HAC and written through `dm.from_statsmodels`;
   the refit's RSS must match stage 1 to a relative 1e-8 (§10.1). A
-  custom `fit` or `score` changes the shortlist only.
+  custom `fit` or `score` changes the shortlist only. The one change to
+  statsmodels' numbers is the covariance, written `(C + Cᵀ)/2` (D35),
+  since its HAC sandwich can miss `dazmodel`'s 1e-10 symmetry.
 - **Collinear subsets are rejected, not solved.** The Cholesky pivot
   `1 − R²_j` below 1e-8 rejects a subset (§5.3); never call `solve` on an
   untested matrix.
@@ -299,8 +301,9 @@ holds golden values for the fingerprint and the search id on a frame of
 exactly representable numbers, so a change that moves either hash is
 seen. `tests/test_file.py` runs each sidecar test twice, with pyarrow
 and with it hidden from the import (`sys.modules["pyarrow"] = None`);
-pyarrow is in the dev group only. A search whose export `dazmodel`
-refuses for an asymmetric HAC covariance is issue #29.
+pyarrow is in the dev group only. The refit's HAC covariance is
+symmetrised before export (#29, D35); `tests/test_refit.py` holds a case
+either side of `dazmodel`'s 1e-10 symmetry tolerance.
 
 The design's oracles: the naive engine for the compiled one (§6);
 statsmodels refits for stage-1 fits (§10.1) and for every fold of the

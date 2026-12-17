@@ -1288,6 +1288,27 @@ Settled 2026-12-17 (Stage 6), where this section left the API open:
   more `provenance` keys when given (`search`, `data`); `producer` and
   `inference` are refused there, since they are `dazsubset`'s.
 
+Settled 2026-12-17 (#29), D35:
+
+- **The covariance is symmetrised before export.** statsmodels' HAC
+  sandwich `H⁻¹ S H⁻¹` is symmetric only to rounding: for a coefficient
+  nearly collinear with another (a series far from zero with a small
+  variance, beside the constant) it missed `dazmodel`'s 1e-10 of
+  `sqrt(|Σii Σjj|)` (dazmodel §5.3) by a factor of three, and
+  `from_statsmodels` refused about one search in 300. The refit's
+  `cov_params_default`, which statsmodels' `cov_params()` reads and its
+  robust covariances set, is replaced by `(C + Cᵀ)/2` on the results the
+  wrapper holds, right after the fit, so `from_statsmodels` writes it and
+  `Finalist.to_statsmodels()` gives the same matrix. The file's
+  covariance then differs from statsmodels' by rounding only, at most
+  `|C − Cᵀ|/2` per entry; the diagonal, and so every standard error,
+  t-statistic and p-value, is statsmodels' exactly, and the parity check
+  on the fitted values is untouched. Every refit is symmetrised, below
+  the tolerance too, so the rule has no threshold of its own.
+  `from_statsmodels` takes no covariance argument, and the matrix cannot
+  be changed after it, since the model is validated inside the call;
+  that the adapter should do this itself is proposed under Q17.
+
 ### 10.2 The file
 
 One file per search, with `set.kind: "search"`, which `dazmodel` 0.1
@@ -1747,8 +1768,12 @@ Settled questions keep their numbers and point to their decision.
     `dm.term_name(series, chain, lag)` so every producer spells terms
     alike (§7.1), and a public test of whether a target chain has a
     correction (dazmodel §8.4), both read privately until then (Stage 1,
-    2026-12-17); and two out-of-time fields for challenge sets, one-step
-    errors on the model's scale and the level path (§9.1).
+    2026-12-17); two out-of-time fields for challenge sets, one-step
+    errors on the model's scale and the level path (§9.1); and that
+    `from_statsmodels` write `(C + Cᵀ)/2` of `cov_params()` itself, since
+    any statsmodels sandwich covariance (HC0 to HC3, HAC) is symmetric
+    only to rounding and can miss dazmodel §5.3's 1e-10; `dazsubset`
+    symmetrises its own refits until then (D35, #29).
 
 ## 15. Decisions
 
@@ -1904,6 +1929,16 @@ Each decision has its date and, where it came from the review of
   Parquet when the optional pyarrow is installed (§10.2, §10.3,
   "Settled"). Both added inputs change the file, and anyone can
   recompute the id from `set.search.inputs` alone.
+- **D35 (2026-12-17, #29), the refit's covariance is symmetrised:**
+  statsmodels' `cov_params_default` is replaced by `(C + Cᵀ)/2` right
+  after the HAC fit, for every finalist, so the file and
+  `to_statsmodels()` hold one matrix that differs from statsmodels' by
+  rounding only, at most `|C − Cᵀ|/2`, with the diagonal unchanged
+  (§10.1, "Settled"). The HAC sandwich is symmetric only to rounding,
+  which for a coefficient nearly collinear with another exceeded
+  `dazmodel`'s 1e-10 (dazmodel §5.3) and failed about one search in 300;
+  `from_statsmodels` offers no route after the fit, and the adapter
+  doing it is proposed under Q17.
 
 ## 16. Roadmap
 
