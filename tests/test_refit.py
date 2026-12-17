@@ -5,8 +5,13 @@ Oracles:
 - statsmodels OLS with HAC errors fitted in the test on columns built by hand with
   pandas (`frames.hand`, `frames.trend`) from the raw frame, with `maxlags` from the
   Newey-West rule written here, ``floor(4 (n/100)^(2/9))``: the refit is that fit;
-- the relative 1e-8 RSS check at exact floats on either side of its limit, and on
-  the public path with the stage-1 RSS moved by a relative 0.5e-8 and 2e-8;
+- the RSS check at exact floats on either side of its limit, a relative 1e-8 and
+  1e-13 of the rounding scale TSS (1 + |b|_1)^2 (D36), and on the public path with
+  the stage-1 RSS moved by a relative 0.5e-8 and 2e-8;
+- for #28, the exact RSS of the same floats in rational arithmetic, which both RSS
+  meet to a few eps of the rounding scale, `b` from statsmodels; the true model of a
+  known noise passing at R² up to 1 - 1e-12, and a refit of other columns or rows
+  failing;
 - `dm.load` of the saved model, whose predictions on the holdout equal the refit's
   `get_prediction` on the same rows built by hand, plus dazmodel's anchoring of the
   gap (dazmodel §8.3) with the gap read from statsmodels' last residual;
@@ -16,6 +21,7 @@ Oracles:
 from __future__ import annotations
 
 import math
+from fractions import Fraction
 
 import brute
 import dazmodel as dm
@@ -181,21 +187,40 @@ def test_maxlags_is_an_integer_of_at_least_0(maxlags, error):
 def test_the_rss_check_straddles_a_relative_1e_8():
     # stage 1 = 1e8, so the limit is 1e8 * fl(1e-8) = 1.0 exactly and every RSS
     # below is a float exactly: 0.5e-8, 1e-8 (passes, at equality), the next float
-    # above, and 2e-8, on both sides.
+    # above, and 2e-8, on both sides. A rounding scale up to 1e13 (D36) is 1.0 or less
+    # at 1e-13 and does not move it.
     stage1 = 1e8
-    assert _refit.RSS_TOL * stage1 == 1.0
-    for refit in (stage1, stage1 + 0.5, stage1 + 1.0, stage1 - 0.5, stage1 - 1.0):
-        _refit.check_rss(refit, stage1, ("x[t]",))
-    above = np.nextafter(stage1 + 1.0, math.inf)
-    below = np.nextafter(stage1 - 1.0, -math.inf)
-    for refit in (above, below, stage1 + 2.0, stage1 - 2.0, math.nan):
+    assert _refit.RSS_TOL * stage1 == 1.0 == _refit.RSS_ROUNDING * 1e13
+    for rounding in (0.0, 1e12, 1e13):
+        _straddle(stage1, 1.0, rounding)
+
+
+def test_issue_28_the_rss_check_straddles_1e_13_of_its_rounding_scale():
+    # D36: at stage 1 = 1 and a rounding scale TSS (1 + |b|_1)^2 = 1e17, the limit is
+    # max(1e-8 * 1, 1e-13 * 1e17) = 1e4 exactly, the rounding's, not the RSS's 1e-8.
+    assert max(_refit.RSS_TOL * 1.0, _refit.RSS_ROUNDING * 1e17) == 1e4
+    _straddle(1.0, 1e4, 1e17)
+
+
+def _straddle(stage1: float, limit: float, rounding: float) -> None:
+    """Refits within `limit` of `stage1` pass, at equality too; past it, or NaN, fail.
+
+    `stage1` and `limit` are such that ``stage1 ± limit`` are floats exactly.
+    """
+    assert (stage1 + limit) - stage1 == limit == stage1 - (stage1 - limit)
+    for refit in (stage1, stage1 + limit, stage1 - limit, stage1 + limit / 2, stage1 - limit / 2):
+        _refit.check_rss(refit, stage1, ("x[t]",), rounding=rounding)
+    above = np.nextafter(stage1 + limit, math.inf)
+    below = np.nextafter(stage1 - limit, -math.inf)
+    for refit in (above, below, stage1 + 2 * limit, stage1 - 2 * limit, math.nan):
         with pytest.raises(ds.RefitError) as err:
-            _refit.check_rss(refit, stage1, ("x[t]", "z[t-1]"))
+            _refit.check_rss(refit, stage1, ("x[t]", "z[t-1]"), rounding=rounding)
         assert err.value.refit == refit or math.isnan(refit)
         assert err.value.stage1 == stage1
         assert err.value.terms == ("x[t]", "z[t-1]")
         assert repr(stage1) in str(err.value)
         assert repr(float(refit)) in str(err.value)
+        assert repr(float(rounding)) in str(err.value)
 
 
 @pytest.mark.parametrize(("moved", "fails"), [(0.5e-8, False), (-0.5e-8, False), (2e-8, True)])
@@ -219,6 +244,147 @@ def test_a_refit_that_is_not_the_model_scored_fails_with_both_rss(monkeypatch, m
     assert err.value.terms == leaders.terms[0]
     assert err.value.stage1 == true(mom, leaders.idx[0]) * (1.0 + moved)
     close(err.value.refit, want.ssr, 0.0, 1e-10, "the refit's RSS in the error")
+
+
+def _near_one(seed: int, deficit: float, *, near: float = 0.0, offset: float = 0.0):
+    """A frame whose target is x0, x1, x2 and f0 with noise of 1 - R² about `deficit`.
+
+    `near` correlates x1 with x0 (1 - 1e-7 leaves a pivot of about 2e-7, above the
+    default 1e-8 the moments refuse below); `offset` moves the target that many
+    standard deviations from zero, where statsmodels fits it raw (D31).
+    """
+    X, _, F = brute.generate(seed, n=80, p=4, f=1)
+    rng = np.random.default_rng(seed)
+    if near:
+        x0 = X[:, 0] * X[:, 1].std() / X[:, 0].std()
+        X[:, 1] = near * x0 + math.sqrt(1.0 - near**2) * X[:, 1]
+    signal = X[:, :3] @ rng.uniform(-2.0, 2.0, 3) + F[:, 0]
+    y = signal + math.sqrt(deficit) * signal.std() * rng.standard_normal(80)
+    df = frame_of(X, y + offset * y.std(), F)
+    mom = ds.moments(space_of(1), df)
+    return df, mom
+
+
+def _tss(mom: ds.Moments) -> float:
+    y = mom.bound.y.to_numpy()
+    return float(((y - y.mean()) ** 2).sum())
+
+
+def _rounding(mom: ds.Moments, idx) -> float:
+    """TSS (1 + |b|_1)^2 by statsmodels: b its coefficients times sd(column) / sd(y)."""
+    bound = mom.bound
+    exog = pd.concat([bound.F, bound.X.iloc[:, list(idx)]], axis=1)
+    res = sm.OLS(bound.y, sm.add_constant(exog, has_constant="add")).fit()
+    b = np.abs(res.params.iloc[1:].to_numpy()) * exog.std(ddof=0).to_numpy() / bound.y.std(ddof=0)
+    return _tss(mom) * (1.0 + b.sum()) ** 2
+
+
+def _exact_rss(A: np.ndarray, y: np.ndarray) -> Fraction:
+    """The RSS of the least-squares fit of `y` on `A`, in exact rational arithmetic."""
+    A = [[Fraction(float(v)) for v in row] for row in A]
+    y = [Fraction(float(v)) for v in y]
+    p = len(A[0])
+    M = [[sum(r[i] * r[j] for r in A) for j in range(p)] for i in range(p)]
+    c = [sum(r[i] * v for r, v in zip(A, y, strict=True)) for i in range(p)]
+    for k in range(p):  # Gaussian elimination on [M | c]
+        for i in range(k + 1, p):
+            m = M[i][k] / M[k][k]
+            M[i] = [a - m * b for a, b in zip(M[i], M[k], strict=True)]
+            c[i] -= m * c[k]
+    beta = [Fraction(0)] * p
+    for k in reversed(range(p)):
+        beta[k] = (c[k] - sum(M[k][j] * beta[j] for j in range(k + 1, p))) / M[k][k]
+    return sum(
+        (v - sum(a * b for a, b in zip(r, beta, strict=True))) ** 2
+        for r, v in zip(A, y, strict=True)
+    )
+
+
+@pytest.mark.parametrize(("near", "offset"), [(0.0, 0.0), (0.0, 7000.0), (1.0 - 1e-7, 0.0)])
+@pytest.mark.parametrize("seed", [0, 1])
+def test_issue_28_the_moments_rss_rounds_on_tss_times_one_plus_b_squared(near, offset, seed):
+    # D36's premise, against the exact RSS of the same floats: the RSS from the moments
+    # errs by a few eps TSS (1 + |b|_1)^2, whatever R² and however large |b|_1 (about
+    # 3e4 for x0, x1 and x3 at a pivot of 2e-7, whose coefficients offset), far less
+    # than 1e-13 of it. statsmodels' RSS, from the rows, errs by a relative 1e-12 or
+    # less where the target is far from zero (D31, about 1e-10), and within the same bound.
+    eps = np.finfo(float).eps
+    _, mom = _near_one(seed, 1e-10, near=near, offset=offset)
+    for idx in [(0, 1, 2), (0, 1, 3), (1,)]:
+        fit = mom.fit(list(idx))
+        rounding = _refit.rounding_scale(mom, fit)
+        close(rounding, _rounding(mom, idx), 0.0, 1e-6, "the rounding scale")
+        A = pd.concat([mom.bound.F, mom.bound.X.iloc[:, list(idx)]], axis=1).to_numpy()
+        exact = float(_exact_rss(np.column_stack([np.ones(mom.n), A]), mom.bound.y.to_numpy()))
+        assert abs(fit.rss - exact) <= 10 * eps * rounding
+        refit = _refit._ols(mom.bound.y, mom.bound.F, mom.bound.X.iloc[:, list(idx)], 0)
+        assert abs(refit.ssr - exact) <= max(1e-10 * exact, 10 * eps * rounding)
+
+
+@pytest.mark.parametrize("deficit", [1e-2, 1e-6, 1e-8, 1e-10, 1e-12])
+@pytest.mark.parametrize(
+    ("near", "offset"), [(0.0, 0.0), (0.0, 7000.0), (1.0 - 1e-7, 0.0), (1.0 - 1e-7, 7000.0)]
+)
+def test_issue_28_the_rss_check_holds_when_r2_is_near_1(deficit, near, offset):
+    # When R² is near 1 the RSS is a small difference of sums on the scale of the total
+    # sum of squares, so the RSS from the moments carries an error of a few eps TSS
+    # whatever R²: a relative 1e-8 of the RSS failed every draw at 1 - R² = 1e-10
+    # (#28). With x1 nearly x0 the subsets that miss x2 lean on their difference with
+    # offsetting coefficients, and failed at any R² (2.6e-8 at R² = 0.74). Every
+    # subset of three is checked against its refit, the true one (x0, x1 and x2
+    # beside the fixed f0) and the three that miss a column; the best is then
+    # refitted and exported by `ds.finalists`.
+    keep = ds.steps.TopN()
+    for seed in range(5):
+        df, mom = _near_one(seed, deficit, near=near, offset=offset)
+        ranking = ds.engine.naive(score=ds.steps.RSS(), keep=keep)(mom, 3, top=4)
+        assert (0, 1, 2) in ranking.idx
+        if not near:  # with x1 nearly x0, x2 and x3 with one of them can fit better
+            assert ranking.idx[0] == (0, 1, 2)
+            assert ranking.rss[0] < 3 * deficit * _tss(mom)
+        for idx, terms in zip(ranking.idx, ranking.terms, strict=True):
+            stage1 = _refit.stage1_rss(mom, idx)
+            refit = _refit._ols(mom.bound.y, mom.bound.F, mom.bound.X.iloc[:, list(idx)], 0)
+            rounding = _refit.rounding_scale(mom, mom.fit(list(idx)))
+            _refit.check_rss(refit.ssr, stage1, terms, rounding=rounding)
+            allowed = max(1e-8 * stage1, 1e-13 * _rounding(mom, idx) * (1 + 1e-6))
+            assert abs(refit.ssr - stage1) <= allowed
+        best = ds.engine.naive(score=ds.steps.RSS(), keep=keep)(mom, 3, top=1)
+        (f,) = ds.finalists(mom, df, best)
+        assert f.idx == best.idx[0] == ranking.idx[0]
+
+
+@pytest.mark.parametrize(
+    ("deficit", "wrong"),
+    [(1e-6, "without_x2"), (1e-12, "without_x2"), (1e-6, "a_row_short"), (1e-8, "a_row_short")],
+)
+def test_issue_28_a_refit_of_other_columns_still_fails_when_r2_is_near_1(
+    monkeypatch, deficit, wrong
+):
+    # The rounding allowed is 1e-13 TSS (1 + |b|_1)^2, about 1e-12 TSS for this
+    # subset: far above the RSS's rounding, far below the RSS a column adds, so a refit
+    # without one of the subset's columns fails at any R². A refit a row short changes
+    # the RSS by about RSS / n, which the allowance hides once 1 - R² is below about
+    # 1e-10 (5e-8 against 2.8e-7 at 1e-10, seed 0): a fault there shows on every
+    # other search, where R² is not near 1.
+    df, mom = _near_one(0, deficit)
+    leaders = ds.engine.naive()(mom, 3, top=1, variants=1).leaders()
+    ols = _refit._ols
+
+    def without_x2(y, F, X, maxlags):
+        return ols(y, F, X.iloc[:, :-1], maxlags)
+
+    def a_row_short(y, F, X, maxlags):
+        return ols(y.iloc[1:], F.iloc[1:], X.iloc[1:], maxlags)
+
+    monkeypatch.setattr(
+        _refit, "_ols", {"without_x2": without_x2, "a_row_short": a_row_short}[wrong]
+    )
+    with pytest.raises(ds.RefitError, match="rounding of the moments") as err:
+        ds.finalists(mom, df, leaders)
+    assert err.value.terms == leaders.terms[0]
+    allowed = max(1e-8 * err.value.stage1, 1e-13 * _rounding(mom, leaders.idx[0]))
+    assert abs(err.value.refit - err.value.stage1) > allowed
 
 
 def test_the_stage_1_rss_is_the_ols_fit_from_the_moments_whatever_the_fit_step():
