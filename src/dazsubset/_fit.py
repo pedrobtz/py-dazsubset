@@ -132,11 +132,18 @@ class Standardised(NamedTuple):
     pivot: np.ndarray
     beta: np.ndarray
     rss: np.ndarray
-    ginv: np.ndarray
+    ginv: np.ndarray | None
 
 
 def ols(
-    G: np.ndarray, c: np.ndarray, s: float, n: int, idx: np.ndarray, tol: float
+    G: np.ndarray,
+    c: np.ndarray,
+    s: float,
+    n: int,
+    idx: np.ndarray,
+    tol: float,
+    *,
+    ginv: bool = True,
 ) -> Standardised:
     """The OLS fit of each subset of a batch, on the standardised scale (design §5.1).
 
@@ -149,13 +156,17 @@ def ols(
         checked here: the engines build them.
     tol
         The pivot tolerance.
+    ginv
+        Whether to form ``G_SS⁻¹``. The engine ranks without it, which halves the
+        cost of a fit at k = 5 (design §6.1).
 
     Returns
     -------
     Standardised
         ``ok`` and ``pivot`` as `cholesky` gives them; for the rows that pass,
         ``beta = G_SS⁻¹ c_S`` (B, k), ``rss = s - c_Sᵀ beta`` (B,), at least 0, and
-        ``ginv = G_SS⁻¹`` (B, k, k); NaN for the rows refused.
+        ``ginv = G_SS⁻¹`` (B, k, k); NaN for the rows refused. ``ginv`` is None when
+        not asked for.
     """
     B, k = idx.shape
     Gs = G[idx[:, :, None], idx[:, None, :]]
@@ -163,7 +174,7 @@ def ols(
     L, pivot, ok = cholesky(Gs, n, tol)
     beta = np.full((B, k), np.nan)
     rss = np.full(B, np.nan)
-    ginv = np.full((B, k, k), np.nan)
+    inv = np.full((B, k, k), np.nan) if ginv else None
     if k == 0:
         # The model of the constant and the fixed terms: nothing to solve.
         rss[:] = max(s, 0.0)
@@ -173,9 +184,10 @@ def ols(
         beta[ok] = backward(Lo, z)
         # An RSS cannot be negative; below zero is the rounding of an exact fit.
         rss[ok] = np.maximum(s - np.einsum("bk,bk->b", z, z), 0.0)
-        W = inverse(Lo)
-        ginv[ok] = np.einsum("bik,bil->bkl", W, W)
-    return Standardised(ok, pivot, beta, rss, ginv)
+        if inv is not None:
+            W = inverse(Lo)
+            inv[ok] = np.einsum("bik,bil->bkl", W, W)
+    return Standardised(ok, pivot, beta, rss, inv)
 
 
 def _vif(pivot: np.ndarray) -> np.ndarray:
