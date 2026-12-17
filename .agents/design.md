@@ -239,17 +239,30 @@ Settled 2026-12-17 (Stage 2), where this section left the API open:
   coefficients are accurate to about κ ε, κ the condition number of the
   correlation matrix of the subset's and the fixed terms (up to about
   1/`tol` after the pivot test) and ε = 2.2e-16; statsmodels' SVD route
-  reaches about √κ ε. The RSS is accurate to about ε s / RSS, which κ
-  does not enter. The tests hold every fit to statsmodels at 1e-10 where
-  κ ≤ 1e4, and at 10 κ ε above it. A value near zero is compared on its
-  natural scale: a coefficient against the effect of one standard
-  deviation of its term, a covariance against the product of the two
-  standard errors, the intercept against the terms it sums, each mean
-  times its coefficient and that coefficient's scale. Reason: measured
-  on 2026-12-17 against exact rational solutions, a moment fit erred by
-  7.6e-11 at κ = 2.7e5, where statsmodels erred by 2.5e-13, and
-  statsmodels itself erred by a relative 3e-10 on a coefficient of
-  2.4e-4; a flat elementwise 1e-10 would test the data, not the algebra.
+  reaches about √κ ε on a target centred on its mean. On the raw target
+  its coefficients' error on their natural scale grows with |ȳ| / sd_y,
+  the target's distance from zero in standard deviations, which the fit
+  from moments does not see, since it standardises the target; so the
+  tests hand statsmodels the target less its mean and add the mean back
+  to its intercept, a shift that changes no other estimate. The RSS is
+  accurate to about ε s / RSS, which κ does not enter. The tests hold
+  every fit to statsmodels at 1e-10 where κ ≤ 1e4, and at 10 κ ε above
+  it. A value near zero is compared on its natural scale: a coefficient
+  against the effect of one standard deviation of its term, a covariance
+  against the product of the two standard errors, the intercept against
+  the terms it sums, each mean times its coefficient and that
+  coefficient's scale. Reason: measured on 2026-12-17 against exact
+  rational solutions, a moment fit erred by 7.6e-11 at κ = 2.7e5, where
+  statsmodels erred by 2.5e-13, and statsmodels itself erred by a
+  relative 3e-10 on a coefficient of 2.4e-4; a flat elementwise 1e-10
+  would test the data, not the algebra. The centred target, 2026-12-17
+  (#23): a level target 7,100 standard deviations from zero, where
+  against 60-digit solutions the moment fit erred on a trend's
+  coefficient by 2 ε of a one-standard-deviation effect and statsmodels
+  by 6.2e5 ε (1.4e-10) on the raw target, 31 ε on the centred one; in
+  27,000 draws of the chains test, the raw target failed 5 (|ȳ| / sd_y
+  from 3,600 to 7,300) and the centred one none, its worst at 0.35 of
+  the tolerance, which is unchanged.
   The finalists' check (§10.1) is on RSS, which this leaves untouched.
 
 ### 5.2 The sample
@@ -1433,6 +1446,9 @@ Each decision has its date and, where it came from the review of
   zero on their natural scale (§5.1, "Precision"). The normal equations
   are accurate to κ ε by construction, so a flat elementwise 1e-10 would
   fail on correct fits of correlated lags.
+  Amended 2026-12-17 (#23): statsmodels is handed the target less its
+  mean, since on a raw target far from zero its own coefficients miss
+  the bound the moment fit meets (§5.1, "Precision").
 - **D26 (2026-12-17, Stage 2), no einsum over an empty axis:** a sum
   over no term (no fixed term, the empty subset, the first step of a
   triangular sweep) is written as 0, never left to `np.einsum`. NumPy

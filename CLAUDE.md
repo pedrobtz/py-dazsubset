@@ -196,7 +196,9 @@ value near zero on its natural scale (a coefficient against a
 one-standard-deviation effect, a covariance against the two standard
 errors), as `tests/test_moments.py`'s `close` and `Oracle` do. An
 elementwise relative tolerance on a value near zero fails on correct
-fits. statsmodels 0.15 also warns when `variance_inflation_factor` sees
+fits. `Oracle` hands statsmodels the target less its mean: on a raw
+target thousands of standard deviations from zero, statsmodels' own
+coefficients miss the bound (#23). statsmodels 0.15 also warns when `variance_inflation_factor` sees
 a condition number above 1e4; ignore it only where a test builds one.
 
 The design's oracles: the naive engine for the compiled one (§6);
