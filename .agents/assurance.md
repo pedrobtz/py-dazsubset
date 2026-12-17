@@ -16,7 +16,8 @@ portfolio's check can read the file).
 - Written at Stage 0 (#5), when the package had no behaviour: every row
   below was a `gap` on the stage issue that builds the boundary, object or
   limit and adds its oracle, and each stage fills its own (Stage 1, #6:
-  the frame in and the term names). Stage 9 (#14) checks that none is left.
+  the frame in and the term names; Stage 2, #7: the pivot tolerance and
+  the moments object). Stage 9 (#14) checks that none is left.
 
 ## Kinds
 
@@ -64,6 +65,7 @@ reads "who writes or frees what it holds".
 <!-- markdownlint-disable MD013 -->
 | Object | Sequences | Fork | Unwind | Owner |
 | --- | --- | --- | --- | --- |
+| `ds.Moments` and its fits (`ds.SubsetFit`, `ds.BatchFit`) | n/a: no lifecycle; every array is read-only, so no call changes what a later one reads (`tests/test_moments.py::test_moments_hold_their_binding_and_read_only_arrays`); `restrict` returns a new object | n/a: no process receives one in 0.1; read-only arrays are safe to share between threads (0.3) | a refusal raises before the object exists (`tests/test_collinearity.py::test_collinear_fixed_terms_are_refused_by_name`, `::test_a_fold_on_which_a_fixed_dummy_is_constant_is_refused`) | n/a: holds arrays only, no file or handle |
 | the search result (`ds.search`'s return) | gap #12 | gap #12 | gap #12 | n/a: holds no file or handle; `save` opens and closes its own |
 <!-- markdownlint-enable MD013 -->
 
@@ -75,7 +77,7 @@ and just above it.
 <!-- markdownlint-disable MD013 -->
 | Limit | Unit | Straddled by |
 | --- | --- | --- |
-| the Cholesky pivot tolerance, default 1e-8 (design §5.3) | pivot `1 − R²_j`: `tol` × 0.5, `tol`, `tol` × 2 | gap #7 |
+| the Cholesky pivot tolerance, default 1e-8 (design §5.3) | pivot `1 − R²_j`: `tol` × 0.5, `tol`, `tol` × 2 | `tests/test_collinearity.py::test_the_pivot_tolerance_straddles_its_limit` (a pivot of 1e-8 built with a known 1 − R², `tol` set so it is that multiple exactly, and the next float above refusing it), `::test_the_default_tolerance_refuses_a_pivot_below_1e_8` (0.5e-8 refused and 2e-8 kept under the default) |
 | the refusal of more than 1e9 subsets without `allow_large=True` (design §6.4) | subsets counted: limit − 1, limit, limit + 1 | gap #8 |
 | ties within a relative 1e-10, broken by lexicographic index (design §6) | relative score difference | gap #8 |
 | the refit's RSS against stage 1, relative 1e-8 (design §10.1) | relative RSS difference: 0.5e-8, 1e-8, 2e-8 | gap #11 |

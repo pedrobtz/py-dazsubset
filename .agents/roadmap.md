@@ -51,7 +51,7 @@ checks something the stage introduces and later stages build on.
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#5](https://github.com/pedrobtz/py-dazsubset/issues/5) | [#19](https://github.com/pedrobtz/py-dazsubset/pull/19) | 2026-12-17 |
 | 1 | [Candidates and the common sample](#stage-1--candidates-and-the-common-sample) | quick | [#6](https://github.com/pedrobtz/py-dazsubset/issues/6) | [#20](https://github.com/pedrobtz/py-dazsubset/pull/20) | 2026-12-17 |
-| 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#7](https://github.com/pedrobtz/py-dazsubset/issues/7) | | |
+| 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#7](https://github.com/pedrobtz/py-dazsubset/issues/7) | [#21](https://github.com/pedrobtz/py-dazsubset/pull/21) | 2026-12-17 |
 | 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#8](https://github.com/pedrobtz/py-dazsubset/issues/8) | | |
 | 4 | [Rules and attrition](#stage-4--rules-and-attrition) | quick | [#9](https://github.com/pedrobtz/py-dazsubset/issues/9) | | |
 | 5 | [Criteria and families](#stage-5--criteria-and-families) | quick | [#10](https://github.com/pedrobtz/py-dazsubset/issues/10) | | |
@@ -215,6 +215,11 @@ refused by the pivot test.
   oracle, in `tests/test_collinearity.py`.
 - Rescaling or shifting a candidate column leaves β on the caller's
   scale unchanged: equivalent inputs, in `tests/test_moments.py`.
+
+1e-10 is measured as design §5.1 ("Precision") and D25 state, settled
+2026-12-17 in this stage: on spaces whose correlation matrix has κ ≤ 1e4,
+values near zero on their natural scale, and 10 κ ε above κ = 1e4, since
+the normal equations are accurate to κ ε by construction.
 
 **Exit criteria.**
 

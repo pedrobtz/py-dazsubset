@@ -48,11 +48,13 @@ apply and are not imported.
 
 ## Current state
 
-Stage 1 (#6, 2026-12-17): the `Candidates` declaration, its binding to a
-frame (`BoundCandidates`: terms, columns and one common sample,
-`sample_cost()`) and the refusals of design §5.2 and §7.1; no moments or
-search yet. Stage 0 (#5) gave the package, its CI and the brute-force
-test helper. The roadmap in `.agents/roadmap.md`, written by
+Stage 2 (#7, 2026-12-17): `ds.moments` and the fits from moments
+(`Moments`, `SubsetFit`, `BatchFit`), with the pivot test and fold
+statistics (`restrict`); no engine or search yet. Stage 1 (#6) gave the
+`Candidates` declaration, its binding to a frame (`BoundCandidates`:
+terms, columns and one common sample, `sample_cost()`) and the refusals
+of design §5.2 and §7.1. Stage 0 (#5) gave the package, its CI and the
+brute-force test helper. The roadmap in `.agents/roadmap.md`, written by
 `pkg-roadmap`, takes it to v0.1.0. `dazmodel` comes from a `py-dazmodel`
 commit pinned in `[tool.uv.sources]` until it is on PyPI (Stage 11); to
 move the pin, edit its `rev` and run `uv lock`.
@@ -104,6 +106,15 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
 - `_dazmodel.py`: the only module that calls private `dazmodel`
   functions (the equation's term spelling and the target-chain
   correction), until Q17 makes them public.
+- `_moments.py`: `moments(space, df)` gives `Moments`: the standardised
+  rows `[1, F̃, X̃, ỹ]`, `block`, `union`, `restrict` (a fold, recentred on
+  its own rows), `G`, `c`, `s` (sums, fixed terms partialled out by the
+  Schur complement), `fit` and `fit_batch`, which put `_fit.ols` on the
+  caller's scale.
+- `_fit.py`: `cholesky` (batched, with the pivot test: pivot = Cholesky
+  pivot / n), triangular `forward`, `backward` and `inverse`, and `ols`,
+  the standardised-scale batch fit an engine calls (no `numpy.linalg` on
+  a subset's matrix); `SubsetFit` and `BatchFit`, the results.
 - `_errors.py`: `CandidatesError(series=, period=)`.
 
 ## Invariants that are easy to break
@@ -130,6 +141,11 @@ All are fixed by the design; each breaks a promise the package makes.
 - **Collinear subsets are rejected, not solved.** The Cholesky pivot
   `1 − R²_j` below 1e-8 rejects a subset (§5.3); never call `solve` on an
   untested matrix.
+- **No `np.einsum` sums over an axis of length 0** (no fixed term, the
+  empty subset, a sweep's first step): write that sum as 0. NumPy 2.5's
+  einsum can read an empty operand's uninitialised buffer, which gave NaN
+  intercepts on Windows (D26); `tests/test_moments.py` backs empty
+  operands with NaN and fails such a call.
 - **Rules are data, and so is everything hashed.** Rules and steps are
   recorded in `set.search`, which the set id hashes; anything that
   depends on the machine or timing goes to the unhashed `set.run`
@@ -154,7 +170,19 @@ profile). `tests/brute.py` is the brute-force oracle, imported as
 returning `Fit` records (`params` as constant, fixed terms, subset;
 `alpha`, `gamma`, `beta`, `rss`, `sigma2`, `cov`, `cov_beta`, `rank`,
 `collinear`), and `generate(seed, n, p, f=0, collinear=False)`;
-`tests/test_brute.py` holds it to statsmodels.
+`tests/test_brute.py` holds it to statsmodels. `tests/spaces.py` binds
+`generate`'s arrays as a declaration (`frame_of`, `space_of`,
+`generated`) and gives `kappa`, the condition number of the terms'
+correlation matrix.
+
+Comparisons with statsmodels follow design §5.1 ("Precision", D25):
+1e-10 on spaces with κ ≤ 1e4 (`hypothesis.assume`), 10 κ ε above, and a
+value near zero on its natural scale (a coefficient against a
+one-standard-deviation effect, a covariance against the two standard
+errors), as `tests/test_moments.py`'s `close` and `Oracle` do. An
+elementwise relative tolerance on a value near zero fails on correct
+fits. statsmodels 0.15 also warns when `variance_inflation_factor` sees
+a condition number above 1e4; ignore it only where a test builds one.
 
 The design's oracles: the naive engine for the compiled one (§6);
 statsmodels refits for stage-1 fits (§10.1) and for every fold of the
