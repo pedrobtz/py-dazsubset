@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- The criteria of design §8.1 (D24, D30): `ds.bic()` and
+  `ds.ebic(gamma=0.5)` give the score steps `ds.steps.BIC` and
+  `ds.steps.EBIC`, statsmodels' BIC of the fit on the caller's scale
+  (the constant, the fixed and the required terms counted in K), plus
+  `2 gamma log tau_k` for EBIC, `tau_k` the subsets of k searched terms
+  the structural rules admit. EBIC with gamma 0.5 is the default score;
+  a size that leaves no residual (K of at least n) is refused.
+- `ds.steps.Families(top=None, variants=None)`, the default keep step:
+  the best `variants` models of each of the best `top` families, a
+  family being the set of series of a model's terms, at any size; exact
+  whatever the batch size or the order of the enumeration. The engine
+  takes `variants=3` beside `top=50`; both reach steps as `ctx.top` and
+  `ctx.variants`.
+- `Ranking` gains `aic` and `bic` for every subset (statsmodels' values,
+  whatever the score), `family` and `leaders()` (the best member of each
+  family), `n`, `tau` (tau_k per size) and `reference`: the reference
+  rows of design §8.1, `ds.engine.Reference`, for the constant and fixed
+  terms and, with required terms, the fixed and required terms.
+- Fixed: `TopN` could drop the subset the tie rule puts first when more
+  subsets than its margin tied but for rounding (models that span the
+  same columns); `TopN` and `Families` now hold every subset that may
+  tie with the last of their margin.
+
 - The rules of design §7.2, as data: `ds.require(series or term)`,
   `ds.exclude(series or term)`, `ds.one_per_base()`, `ds.at_least(m,
   tag= or of=)`, `ds.at_most(m, tag= or of=)`, `ds.max_abs_corr(r)` (the
