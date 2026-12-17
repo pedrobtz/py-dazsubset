@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed (#29): `ds.finalists`, and so `ds.search`, raised
+  `dazmodel.ValidationError` for about one search in 300, when a
+  finalist's coefficient was nearly collinear with another's: statsmodels'
+  HAC covariance is symmetric only to rounding, which there exceeded
+  `dazmodel`'s 1e-10 (dazmodel §5.3). The refit's covariance is now
+  `(C + C')/2`, in the file and in `Finalist.to_statsmodels()`; the
+  standard errors are unchanged and every other entry moves by at most
+  `|Cij - Cji|/2` (design §10.1, D35). Model ids change by that rounding.
+
 - The search (design §12, D32 to D34): `ds.search(space, df, k,
   rules=None, rank=None, top=50, variants=3, engine="naive", seed=0,
   allow_large=False, maxlags=None, progress=None)` binds the declaration,
