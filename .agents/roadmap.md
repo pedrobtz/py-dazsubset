@@ -216,6 +216,11 @@ refused by the pivot test.
 - Rescaling or shifting a candidate column leaves β on the caller's
   scale unchanged: equivalent inputs, in `tests/test_moments.py`.
 
+1e-10 is measured as design §5.1 ("Precision") and D25 state, settled
+2026-12-17 in this stage: on spaces whose correlation matrix has κ ≤ 1e4,
+values near zero on their natural scale, and 10 κ ε above κ = 1e4, since
+the normal equations are accurate to κ ε by construction.
+
 **Exit criteria.**
 
 - Every test above exists, compares with its named oracle and was seen

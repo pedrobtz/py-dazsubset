@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `ds.moments(space, df, tol=1e-8)` binds a declaration and gives
+  `ds.Moments` (design §5.1): the standardised rows, one block per
+  period, the moments of any block or union of blocks (`block`,
+  `union`), and the centred `G`, `c` and `s` with the fixed terms
+  partialled out. `restrict(blocks)` gives the moments of a fold's
+  training rows, recentred on their own means (§5.4). Collinear fixed
+  terms are refused with `ds.CandidatesError`, naming the term.
+- `Moments.fit(subset)` and `Moments.fit_batch(idx)` fit subsets from the
+  moments (`ds.SubsetFit`, `ds.BatchFit`): on the caller's scale, α, the
+  fixed terms' coefficients, β, RSS, σ̂² and the homoskedastic covariance,
+  through a batched Cholesky whose pivot test refuses a collinear subset
+  (a pivot `1 − R²_j` below `tol`), and the pivot VIFs (§5.3). They agree
+  with statsmodels to 1e-10 on spaces whose correlation matrix has a
+  condition number up to 1e4, and to 10 κ ε beyond.
 - `ds.Candidates`, the declaration of a search's candidates (design §7.1):
   target and target chain, chains and lags by series, tag or `"*"`, tags,
   expected signs, fixed terms (dummy series and `ds.trend(start=)`) and a

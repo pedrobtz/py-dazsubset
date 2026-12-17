@@ -197,6 +197,61 @@ The full-sample search uses the sum of all blocks.
   f)`, f the number of fixed terms. HAC and other robust errors need the
   residuals, so they are computed only for finalists (§8.2).
 
+Settled 2026-12-17 (Stage 2), where this section left the API open:
+
+- **`ds.moments(space, df, tol=1e-8)`** binds the declaration (§7.1) and
+  returns a `ds.Moments`: the binding (`bound`, with `terms`, `fixed`,
+  `target` and `sample`), the standardised rows `[1, F̃, X̃, ỹ]` (`rows`)
+  with what each column was shifted by and divided by (`shift`,
+  `scale`), and for the blocks in use their moments `M` and `G`, `c`,
+  `s` and `n`. `G`, `c` and `s` are sums, as the formulas above write
+  them: `G`'s diagonal is n on the full sample without fixed terms, and
+  G / n is the correlation table only then. Reason: the formulas of this
+  section, `Var(β̂_S) = σ̂² G_SS⁻¹` included, then hold as written.
+- **Standardisation:** every column of `[F, X, y]`, the fixed terms too,
+  is shifted by its mean on the sample and divided by its standard
+  deviation with divisor n. A column constant on the sample is shifted
+  by its value and not scaled, so it is exactly zero and the pivot test
+  (§5.3) refuses every subset that holds it; dividing by a standard
+  deviation made of rounding would give it unit variance.
+- **Blocks** are the sample's periods, by position 0 to n − 1, holdout
+  excluded: `mom.block(b)` is `M_b`, and `mom.union(blocks)` is `M_U`
+  for distinct positions, a mask or a slice, formed from the rows.
+  Reason: a coarser block would only save the memory the rows already
+  save.
+- **A fold's statistics** are `mom.restrict(blocks)`, the `Moments` of a
+  union of blocks: its `G`, `c` and `s` come from its own `M_U` by the
+  formulas above, with the fixed terms partialled out on its rows (§5.4,
+  D3). The rows keep the full sample's shift and scale.
+- **Fits.** `mom.fit(subset)` takes positions, term names or `ds.Term`s
+  and gives a `ds.SubsetFit`; `mom.fit_batch(idx)`, idx of shape (B, k),
+  gives a `ds.BatchFit` whose row i is `fits[i]`. Each holds `ok`, the
+  pivots and pivot VIFs (§5.3) and, on the caller's scale, α, the fixed
+  terms' γ, β, RSS, σ̂² and the homoskedastic covariance of β; a refused
+  subset's estimates are NaN. The empty subset is the model of the
+  constant and the fixed terms; σ̂² and the covariance are NaN when
+  n − k − 1 − f is 0. Every array is read-only.
+- **Fixed terms** collinear with the constant or with the fixed terms
+  before them on the rows in use, by the pivot test of §5.3 on their
+  block, are refused with `ds.CandidatesError` naming the term: nothing
+  can be partialled out of a singular block.
+- **Precision.** A fit from moments solves the normal equations, so its
+  coefficients are accurate to about κ ε, κ the condition number of the
+  correlation matrix of the subset's and the fixed terms (up to about
+  1/`tol` after the pivot test) and ε = 2.2e-16; statsmodels' SVD route
+  reaches about √κ ε. The RSS is accurate to about ε s / RSS, which κ
+  does not enter. The tests hold every fit to statsmodels at 1e-10 where
+  κ ≤ 1e4, and at 10 κ ε above it. A value near zero is compared on its
+  natural scale: a coefficient against the effect of one standard
+  deviation of its term, a covariance against the product of the two
+  standard errors, the intercept against the terms it sums, each mean
+  times its coefficient and that coefficient's scale. Reason: measured
+  on 2026-12-17 against exact rational solutions, a moment fit erred by
+  7.6e-11 at κ = 2.7e5, where statsmodels erred by 2.5e-13, and
+  statsmodels itself erred by a relative 3e-10 on a coefficient of
+  2.4e-4; a flat elementwise 1e-10 would test the data, not the algebra.
+  The finalists' check (§10.1) is on RSS, which this leaves untouched.
+
 ### 5.2 The sample
 
 One G is a Gram matrix only if every column uses the same rows, so one
@@ -256,7 +311,30 @@ on an untested matrix.
 The same pivot is the VIF of the added term, `1/d_j`, so `max_vif(v)`
 prunes a prefix with `d_j < 1/v` and checks the other terms' VIFs at the
 leaf. The pairwise correlation table that `max_abs_corr` reads is G / n
-itself.
+itself when there are no fixed terms; with them, G has the fixed terms
+partialled out (§5.1), so G / n is not that table, and the rule settles
+which one it reads (§7.2).
+
+Settled 2026-12-17 (Stage 2):
+
+- **The pivot** of the j-th term is its Cholesky pivot of `G_SS` divided
+  by n, the number of rows. On the full sample, where the columns have
+  unit variance, that is `1 − R²_j` of the term on the constant, the
+  fixed terms and the terms before it, and `1/d_j` is statsmodels'
+  `variance_inflation_factor` of the term in that model. Dividing by the
+  term's own diagonal instead would read a term the fixed terms explain
+  as rounding over rounding. On a fold the rows keep the full sample's
+  scale, so the pivot is `1 − R²_j` on the fold times the term's
+  variance there relative to the sample: a term that barely moves in the
+  training rows is refused rather than solved from rounding.
+- **The limit:** a subset is refused when a pivot is below `tol`
+  (`d_j < tol`); a pivot equal to `tol` passes. `tol` is a finite number
+  above 0, set for the moments and their fits by
+  `ds.moments(..., tol=)` and overridden per fit by `fit(..., tol=)`.
+- **Never `solve`:** the factor, the solves and `G_SS⁻¹` are triangular
+  sweeps on the tested factor (`dazsubset._fit`), the fixed terms'
+  factor included, so no `numpy.linalg` routine sees a subset's matrix;
+  a test runs the fits with those routines replaced by failures.
 
 ### 5.4 Cross-validation (0.2)
 
@@ -282,6 +360,12 @@ Cross-validation multiplies the cost of stage 1 by the number of folds,
 so in 0.2 it is computed for the shortlist only, as a column (§8.1); CV
 for every subset waits for the compiled engine.
 
+Built 2026-12-17 (Stage 2), ahead of 0.2 because the review's R1 is in
+this algebra: a fold's training statistics are `mom.restrict(blocks)`
+(§5.1), tested against statsmodels on the training rows alone for
+blocked, expanding and arbitrary training sets. `ds.blocked`,
+`ds.expanding`, `gap` and the test-set SSE wait for 0.2.
+
 ## 6. Search engines
 
 The engines implement one interface: they take the moments, the
@@ -303,12 +387,12 @@ reference the compiled one is tested against.
 The reference implementation is a few lines around one batched solve:
 
 ```python
-def search_naive(G, c, s, k, top=50, batch=500_000, tol=1e-8):
+def search_naive(G, c, s, n, k, top=50, batch=500_000, tol=1e-8):
     best = TopN(top)
     for idx in subsets(G.shape[0], k, batch):           # (B, k), built in NumPy
-        Gs = G[idx[:, :, None], idx[:, None, :]]        # (B, k, k), unit diagonal
+        Gs = G[idx[:, :, None], idx[:, None, :]]        # (B, k, k), diagonal ≤ n
         cs = c[idx]                                     # (B, k)
-        L, ok = cholesky_checked(Gs, tol)               # ok: every pivot ≥ tol
+        L, ok = cholesky_checked(Gs, n, tol)            # ok: every pivot / n ≥ tol (§5.3)
         beta = cholesky_solve(L[ok], cs[ok])
         rss = s - np.einsum("bk,bk->b", beta, cs[ok])
         best.push(idx[ok], rss, beta)
@@ -1254,6 +1338,11 @@ Each decision has its date and, where it came from the review of
   plug-in from p and n; γ, n and τ_k are recorded in the file. Chen and
   Chen's bound is asymptotic and assumes independent errors, and the
   plug-in would move with the declared variants (§8.1, §14.2).
+- **D25 (2026-12-17, Stage 2), precision of fits from moments:** held to
+  statsmodels at 1e-10 where κ ≤ 1e4 and at 10 κ ε above it, values near
+  zero on their natural scale (§5.1, "Precision"). The normal equations
+  are accurate to κ ε by construction, so a flat elementwise 1e-10 would
+  fail on correct fits of correlated lags.
 
 ## 16. Roadmap
 
