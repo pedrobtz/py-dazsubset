@@ -48,11 +48,15 @@ apply and are not imported.
 
 ## Current state
 
-Stage 5 (#10, 2026-12-17): the criteria (`ds.bic`, `ds.ebic`, the
+Stage 6 (#11, 2026-12-17): the finalists' refit and export,
+`ds.finalists(mom, df, ranking, rules=, maxlags=)` giving `ds.Finalist`s
+(`to_statsmodels()`, the HAC refit; `to_dazmodel()`, the model through
+`dm.from_statsmodels`), the RSS check and `ds.RefitError` (D31); no
+search or file yet. Stage 5 (#10): the criteria (`ds.bic`, `ds.ebic`, the
 default `ds.steps.EBIC`), the default keep step `ds.steps.Families`
 (`variants=` beside `top=`), and on `Ranking` the AIC and BIC, the
 families (`family`, `leaders()`), n, τ_k (`tau`) and the reference rows
-(`reference`); no refit or search yet. Stage 4 (#9): the rules of
+(`reference`). Stage 4 (#9): the rules of
 design §7.2 as data (`ds.require`, ..., `ds.custom`,
 `ds.rule_from_dict`, `ds.rules`, `ds.RuleError`), applied by the engine
 (`rules=`), and the attrition counts (`Ranking.attrition`). Stage 3 (#8)
@@ -154,9 +158,18 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `family`, `leaders()`, `n`, `tau`, `reference`), `Attrition`;
   `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
   refusal of `"compiled"`, for `ds.search` (Stage 7).
+- `_refit.py`: `finalists(moments, df, ranking, rules=, maxlags=)`, the
+  refit of each entry (statsmodels OLS of the bound `y` on `const`, `F`
+  and the subset's columns, HAC with `newey_west(n)` lags by default),
+  `check_rss` against `stage1_rss` (the OLS fit from the moments, whatever
+  the fit step), and the export by `dm.from_statsmodels` with
+  `expected_sign`, `fit.score` and `provenance`; `Finalist` holds the
+  results and the model (`to_dazmodel(name=, provenance=)` rebuilds it
+  through `Model.from_dict`).
 - `_records.py`: `qualified` and `source_hash`, how a custom step or rule
   is named and hashed.
-- `_errors.py`: `CandidatesError(series=, period=)`, `RuleError(series=)`.
+- `_errors.py`: `CandidatesError(series=, period=)`, `RuleError(series=)`,
+  `RefitError(refit=, stage1=, terms=)` (a `RuntimeError`).
 
 ## Invariants that are easy to break
 
@@ -248,7 +261,11 @@ errors), as `tests/test_moments.py`'s `close` and `Oracle` do. An
 elementwise relative tolerance on a value near zero fails on correct
 fits. `Oracle` hands statsmodels the target less its mean: on a raw
 target thousands of standard deviations from zero, statsmodels' own
-coefficients miss the bound (#23). statsmodels 0.15 also warns when `variance_inflation_factor` sees
+coefficients miss the bound (#23). The refit (§10.1) is the opposite
+case: it hands statsmodels the raw target, since the model written is
+the fit of that column (D31), so a test compares a refit with the fit
+from the moments on its RSS only, and its coefficients with statsmodels
+fitted on the same raw columns (`tests/test_refit.py`). statsmodels 0.15 also warns when `variance_inflation_factor` sees
 a condition number above 1e4; ignore it only where a test builds one.
 
 The design's oracles: the naive engine for the compiled one (§6);

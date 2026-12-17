@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- The finalists' refit (design §10.1, D31): `ds.finalists(mom, df,
+  ranking, rules=None, maxlags=None)` refits each entry of a ranking
+  (`ranking.leaders()` for the finalists) by statsmodels OLS on the
+  common sample, holdout excluded, with HAC errors and
+  `maxlags = floor(4 (n/100)^(2/9))` or the caller's value, and gives
+  `ds.Finalist`s ranked from 1. The refit's RSS must equal the OLS fit
+  from the moments to a relative 1e-8, or `ds.RefitError` names both.
+  `Finalist.to_statsmodels()` is the refit; `Finalist.to_dazmodel()` is
+  its export through `dm.from_statsmodels`, named `<target>-<rank>`,
+  with `inputs.<series>.expected_sign`, `fit.score` and
+  `provenance.inference: "post_selection_naive"`. The target is handed
+  to statsmodels as bound, not centred.
+
 - The criteria of design §8.1 (D24, D30): `ds.bic()` and
   `ds.ebic(gamma=0.5)` give the score steps `ds.steps.BIC` and
   `ds.steps.EBIC`, statsmodels' BIC of the fit on the caller's scale
