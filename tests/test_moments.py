@@ -1,11 +1,11 @@
 """Moments and the fits that come from them (design §5.1, §5.4 fold moments only).
 
 Oracles: statsmodels OLS of the target on a constant, the fixed terms and a subset's
-columns, fitted on the bound declaration's own columns, on the sample's rows or a
-fold's training rows alone; the standardised rows computed with pandas, and the
-least-squares residuals on the fixed terms for G, c and s; the sum of the blocks'
-moments for a union; the same space with a candidate rescaled and shifted
-(equivalent inputs).
+columns, fitted on the bound declaration's own columns with the target less its mean
+(`Oracle`), on the sample's rows or a fold's training rows alone; the standardised
+rows computed with pandas, and the least-squares residuals on the fixed terms for G,
+c and s; the sum of the blocks' moments for a union; the same space with a candidate
+rescaled and shifted (equivalent inputs).
 
 Fits from moments solve the normal equations, so their coefficients are accurate to
 about κ ε, κ the condition number of the correlation matrix of the fixed and
@@ -82,6 +82,13 @@ class Oracle:
 
     `fit(subset)` regresses the target on a constant, the fixed terms and the subset's
     columns; `check(fit, res)` asserts that a fit from moments equals it.
+
+    statsmodels is given the target less its mean on those rows, and the mean is added
+    back to its intercept: a shift of the target changes no other estimate. On the raw
+    target, its coefficients' error on their natural scale grows with the target's
+    distance from zero in standard deviations: 1.4e-10 for a target 7,100 standard
+    deviations from zero, where the fit from moments, which standardises the target,
+    erred by 2 ε (#23, design §5.1, "Precision").
     """
 
     def __init__(self, bound: ds.BoundCandidates, rows=None):
@@ -91,16 +98,17 @@ class Oracle:
         self.F = bound.F.to_numpy()[rows]
         self.X = bound.X.to_numpy()[rows]
         self.n = len(self.y)
+        self.shift = float(self.y.mean())
 
     def fit(self, subset):
         Z = np.column_stack([np.ones(self.n), self.F, self.X[:, list(subset)]])
-        return sm.OLS(self.y, Z).fit()
+        return sm.OLS(self.y - self.shift, Z).fit()
 
     def check(self, fit: ds.SubsetFit, res, tol: float = TOL) -> None:
         subset, f = list(fit.subset), self.F.shape[1]
         X, F, y = self.X[:, subset], self.F, self.y
         params, cov = np.asarray(res.params), np.asarray(res.cov_params())
-        alpha, gamma, beta = params[0], params[1 : 1 + f], params[1 + f :]
+        alpha, gamma, beta = params[0] + self.shift, params[1 : 1 + f], params[1 + f :]
         assert fit.ok
         assert fit.terms == tuple(self.bound.terms[j].name for j in subset)
         assert fit.n == int(res.nobs) == self.n
@@ -203,8 +211,15 @@ def test_every_subset_fit_equals_statsmodels(f, seed, n, p):
             oracle.assert_equal(fits[i])
 
 
-@given(seed=st.integers(0, 2**16), data=st.data())
-def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, data):
+@given(
+    seed=st.integers(0, 2**16),
+    target_chain=st.sampled_from(["", "diff(lag=1)", "logit, diff(lag=1)"]),
+    holdout=st.integers(0, 4),
+)
+# #23: a target 7,100 standard deviations from zero, which statsmodels fits on its raw
+# scale: its trend coefficient erred by 1.4e-10 of a one-standard-deviation effect.
+@example(seed=1165, target_chain="", holdout=0)
+def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, target_chain, holdout):
     # The columns of a real binding: chains, lags, a fixed dummy and a trend. Lags of a
     # persistent series are correlated, so each subset's tolerance is the larger of 1e-10
     # and the 10 κ ε of design §5.1 ("Precision").
@@ -212,11 +227,11 @@ def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, data):
     df["dummy"] = (np.arange(len(df)) % 5 == 2).astype(float)
     space = ds.Candidates(
         "y",
-        target_chain=data.draw(st.sampled_from(["", "diff(lag=1)", "logit, diff(lag=1)"])),
+        target_chain=target_chain,
         chains={"a": ["", "growth(lag=4)"], "*": ["diff(lag=1)"]},
         lags={"*": [0, 2]},
         fixed=["dummy", ds.trend(start="2001Q1")],
-        holdout=data.draw(st.integers(0, 4)),
+        holdout=holdout,
     )
     mom = ds.moments(space, df)
     bound = mom.bound
@@ -238,7 +253,8 @@ def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, data):
 def test_ill_conditioned_fits_agree_to_ten_kappa_epsilon(seed, d):
     # Design §5.1, "Precision": beyond κ = 1e4 a fit from moments is accurate to about
     # κ ε. Two candidates whose 1 - R² is d have κ ≈ 2 / d, up to 2e7 here, all above the
-    # pivot tolerance. statsmodels' SVD is accurate to about √κ ε, so it is the oracle.
+    # pivot tolerance. statsmodels' SVD on the centred target is accurate to about √κ ε,
+    # so it is the oracle.
     rng = np.random.default_rng(seed)
     n = 40
     q = np.linalg.qr(np.column_stack([np.ones(n), rng.standard_normal((n, 3))]))[0]
