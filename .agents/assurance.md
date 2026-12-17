@@ -17,7 +17,8 @@ portfolio's check can read the file).
   below was a `gap` on the stage issue that builds the boundary, object or
   limit and adds its oracle, and each stage fills its own (Stage 1, #6:
   the frame in and the term names; Stage 2, #7: the pivot tolerance and
-  the moments object). Stage 9 (#14) checks that none is left.
+  the moments object; Stage 3, #8: the size refusal, the tie tolerance
+  and the engine object). Stage 9 (#14) checks that none is left.
 
 ## Kinds
 
@@ -66,6 +67,7 @@ reads "who writes or frees what it holds".
 | Object | Sequences | Fork | Unwind | Owner |
 | --- | --- | --- | --- | --- |
 | `ds.Moments` and its fits (`ds.SubsetFit`, `ds.BatchFit`) | n/a: no lifecycle; every array is read-only, so no call changes what a later one reads (`tests/test_moments.py::test_moments_hold_their_binding_and_read_only_arrays`); `restrict` returns a new object | n/a: no process receives one in 0.1; read-only arrays are safe to share between threads (0.3) | a refusal raises before the object exists (`tests/test_collinearity.py::test_collinear_fixed_terms_are_refused_by_name`, `::test_a_fold_on_which_a_fixed_dummy_is_constant_is_refused`) | n/a: holds arrays only, no file or handle |
+| `ds.engine.NaiveEngine` and its steps (design §6.3) | a keep step accumulates, so each search works on a deep copy of it made at the start: two searches in a row give the same list and leave the caller's keep step empty (`tests/test_steps.py::test_a_keep_step_starts_each_search_afresh`); the context and every batch are frozen with read-only arrays (`::test_the_context_holds_the_moments_and_the_terms_as_arrays`, `::test_later_steps_see_only_the_rows_the_filter_and_the_fit_kept`) | n/a: no process receives one in 0.1 | a step that raises part-way leaves the caller's keep step as it was, and the same engine then runs again to the same list (`tests/test_steps.py::test_a_keep_step_starts_each_search_afresh`) | n/a: holds steps and a batch size, no file or handle |
 | the search result (`ds.search`'s return) | gap #12 | gap #12 | gap #12 | n/a: holds no file or handle; `save` opens and closes its own |
 <!-- markdownlint-enable MD013 -->
 
@@ -78,7 +80,7 @@ and just above it.
 | Limit | Unit | Straddled by |
 | --- | --- | --- |
 | the Cholesky pivot tolerance, default 1e-8 (design §5.3) | pivot `1 − R²_j`: `tol` × 0.5, `tol`, `tol` × 2 | `tests/test_collinearity.py::test_the_pivot_tolerance_straddles_its_limit` (a pivot of 1e-8 built with a known 1 − R², `tol` set so it is that multiple exactly, and the next float above refusing it), `::test_the_default_tolerance_refuses_a_pivot_below_1e_8` (0.5e-8 refused and 2e-8 kept under the default) |
-| the refusal of more than 1e9 subsets without `allow_large=True` (design §6.4) | subsets counted: limit − 1, limit, limit + 1 | gap #8 |
-| ties within a relative 1e-10, broken by lexicographic index (design §6) | relative score difference | gap #8 |
+| the refusal of more than 1e9 subsets without `allow_large=True` (design §6.4) | subsets counted: limit − 1, limit, limit + 1 | `tests/test_size.py::test_the_refusal_straddles_1e9_subsets_counted_never_enumerated` (series sizes giving exactly 999,999,999, 1e9 and 1,000,000,001 two-term subsets under one per base, counted against `math.comb`, never enumerated), `::test_the_engine_refuses_a_space_above_the_limit_before_enumerating` (the engine on 56 subsets with the limit at 55, 56 and 57: refused before its enumerate step is called, and run with `allow_large=True`) |
+| ties within a relative 1e-10, broken by lexicographic index (design §6) | relative score difference from the group's best: 0.5e-10, the last float that ties, the next float, 2e-10 | `tests/test_engine.py::test_ties_within_a_relative_1e_10_straddle_the_limit`, `::test_a_score_exactly_at_the_tie_tolerance_ties` (a power-of-two tolerance, so b − a equals it exactly: inclusive), `::test_a_tie_group_is_anchored_at_its_best_score`, `::test_exact_ties_come_out_in_lexicographic_order` |
 | the refit's RSS against stage 1, relative 1e-8 (design §10.1) | relative RSS difference: 0.5e-8, 1e-8, 2e-8 | gap #11 |
 <!-- markdownlint-enable MD013 -->
