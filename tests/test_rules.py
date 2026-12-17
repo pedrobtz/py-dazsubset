@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import types
 
 import brute
 import numpy as np
@@ -28,7 +29,7 @@ from hypothesis import strategies as st
 from spaces import frame_of, space_of
 
 import dazsubset as ds
-from dazsubset import _engine
+from dazsubset import _engine, _rules
 
 SERIES = ["a", "b", "c"]
 TERMS = [
@@ -365,15 +366,15 @@ def test_a_term_whose_own_pivot_equals_tol_has_its_correlations_read():
 
 
 def test_a_correlation_rounded_above_1_is_1():
-    # Mutation testing (Stage 9): x1 = 3 x0 + 1, whose correlation with x0 computes as
-    # 1 + 2.2e-16. It is 1, which max_abs_corr(1) admits; the pivot test refuses the pair.
-    X, y, F = brute.generate(0, n=30, p=2, f=0)
-    X[:, 1] = 3.0 * X[:, 0] + 1.0
-    mom = ds.moments(space_of(0), frame_of(X, y, F))
-    G = np.asarray(mom.G)
-    assert abs(G[0, 1]) / np.sqrt(G[0, 0] * G[1, 1]) > 1.0
-    got = search(mom, [ds.max_abs_corr(1.0)], k=2).attrition[2]
-    assert got.rejected["max_abs_corr"] == 0 and got.collinear == 1
+    # Mutation testing (Stage 9): |G_01| / (√G_00 √G_11) of these moments rounds to
+    # 1 + 2.2e-16 in IEEE arithmetic (each step correctly rounded, so on every platform);
+    # by Cauchy-Schwarz a correlation is at most 1. The moments are given directly: those
+    # of x1 = 3 x0 + 1 round differently under OpenBLAS and Accelerate.
+    a, b, c = 30.000000000000004, 30.000000000000004, 29.999999999999996
+    G = np.array([[a, b], [b, c]])
+    assert b / (np.sqrt(a) * np.sqrt(c)) > 1.0
+    moments = types.SimpleNamespace(G=G, n=30, tol=1e-8)
+    assert _rules._partial_corr(moments).tolist() == [[0.0, 1.0], [1.0, 0.0]]
 
 
 def test_a_pair_nearly_the_fixed_trend_is_caught_by_max_vif_not_max_abs_corr():
