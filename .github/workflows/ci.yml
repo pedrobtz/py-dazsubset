@@ -1,0 +1,223 @@
+name: CI
+
+# Profiles (see .agents/roadmap.md, "CI policy"), adapted from py-dazmodel's ci.yml:
+#   quick: ruff check, ruff format --check, and pytest in random order
+#          (pytest-randomly, seed printed) with coverage on Ubuntu / Python 3.13,
+#          latest dependencies, every oracle installed. Pull requests. Hypothesis
+#          runs its `quick` profile here and `full` (ten times the examples) in the
+#          full profile's test jobs (tests/conftest.py). The coverage floor is set
+#          at Stage 10.
+#   full:  ruff, pytest on Ubuntu and Windows x Python 3.12-3.14 and macOS x 3.12
+#          and 3.14, lowest direct dependencies, and sdist + wheel with
+#          twine check. Pushes to main, manual runs, and pull requests labelled
+#          `full-ci`. From Stage 8 the package job also runs the example search
+#          from the installed wheel.
+# A pull request that changes only Markdown (README.md aside, the package's long
+# description, which the package job's twine check reads) or .agents/ skips every
+# job after `changes`. The filter is a job, not `paths-ignore`, so the checks
+# still report (as skipped) and a required check never waits for a run that
+# never starts.
+#
+# dazmodel is not on PyPI yet: uv installs it from the py-dazmodel commit pinned
+# in pyproject.toml ([tool.uv.sources]), a public repository, so no secret is
+# needed.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A pull request's superseded runs are cancelled; a push to main never is, so
+# every merge commit gets a complete full-profile run.
+#
+# One run per pull request does the work (py-dazmodel#14). `gh pr create --label
+# full-ci` opens the pull request, then labels it: two events a second apart. The
+# `labeled` run does the full profile; the `opened` run has a group of its own, so
+# it is not cancelled (which would leave cancelled checks on the pull request),
+# and its `changes` job finds the label and skips every job. A label other than
+# `full-ci` changes no profile: its run skips every job without a runner, in a
+# group of its own, so it cancels nothing either.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{
+    (github.event.action == 'labeled' || github.event.action == 'unlabeled')
+    && github.event.label.name != 'full-ci' && format('-label-{0}', github.run_id)
+    || (github.event.action == 'opened' && '-opened' || '') }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  UV_PYTHON_DOWNLOADS: automatic
+
+jobs:
+  changes:
+    # A label that changes no profile runs nothing; nor does a pull request opened
+    # with `full-ci`, whose `labeled` run does the full profile.
+    if: >-
+      !(contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+      && github.event.label.name != 'full-ci')
+      && !(github.event.action == 'opened'
+      && contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      profile: ${{ steps.profile.outputs.profile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The label usually arrives a second after the `opened` event, so its payload
+      # does not have it: ask for the pull request as it is now. A head that has
+      # moved on is the `synchronize` run's too.
+      - id: superseded
+        name: Has a later event of this pull request taken the run over?
+        if: github.event.action == 'opened'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '"\(.head.sha) \([.labels[].name] | index("full-ci") != null)"'); then
+            echo "::warning::could not read the pull request; this run does the checks"
+            exit 0
+          fi
+          echo "Now: $now"
+          if [ "$now" != "$HEAD false" ]; then
+            echo "A later event of this pull request runs the checks: jobs skipped."
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: filter
+        name: Does the change reach code?
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SUPERSEDED: ${{ steps.superseded.outputs.superseded }}
+        run: |
+          if [ "$SUPERSEDED" = "true" ]; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          printf '%s\n' "$files"
+          # Documentation only: every changed file is Markdown or under .agents/,
+          # other than README.md, the package's long description.
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -vE '(\.md$|^\.agents/)' > /dev/null \
+             && ! printf '%s\n' "$files" | grep -qx 'README.md'; then
+            echo "Documentation only: tests skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: profile
+        name: Which profile?
+        shell: bash
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          if [ "$FULL" = "true" ]; then profile=full; else profile=quick; fi
+          echo "Profile: $profile"
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+
+  lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+      # The dev group alone: ruff needs neither the package nor its dependencies.
+      - run: uv run --frozen --only-group dev ruff check .
+      - run: uv run --frozen --only-group dev ruff format --check .
+
+  quick:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'quick'
+    name: test (quick, ubuntu-latest, 3.13)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+      # pytest-randomly shuffles the tests and prints the seed in the header; rerun
+      # a failure in the same order with `--randomly-seed=<seed>`. The tests run in
+      # parallel (pytest-xdist); the seed reaches every worker.
+      - run: uv run --frozen pytest -n auto --cov=dazsubset --cov-report=term-missing
+        env:
+          HYPOTHESIS_PROFILE: quick
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.13", "3.14"]
+        # macOS runners are scarce on the shared account, so macOS runs the oldest
+        # and newest Python only.
+        exclude:
+          - { os: macos-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv run --frozen pytest -n auto --cov=dazsubset --cov-report=term-missing
+        env:
+          HYPOTHESIS_PROFILE: full
+
+  lowest:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    name: test (lowest direct dependencies, 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+      - run: uv run --resolution lowest-direct --isolated pytest -n auto
+        env:
+          HYPOTHESIS_PROFILE: full
+      - name: Versions resolved
+        run: >-
+          uv run --resolution lowest-direct --isolated python -c
+          "import numpy, pandas, statsmodels, dazmodel;
+          print({m.__name__: m.__version__ for m in (numpy, pandas, statsmodels, dazmodel)})"
+
+  package:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+      - run: uv build
+      - run: uv run --frozen --only-group dev twine check --strict dist/*
+      - name: sdist leaves out repository-only files
+        run: |
+          tar tzf dist/*.tar.gz
+          if tar tzf dist/*.tar.gz | grep -E '/(\.agents|\.github|docs)/|/CLAUDE\.md$'; then
+            echo "::error::the sdist contains repository-only files"
+            exit 1
+          fi

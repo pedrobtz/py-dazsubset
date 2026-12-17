@@ -2,9 +2,9 @@
 
 Status: draft 2026-12-17. Implements [design.md](design.md).
 Target: v0.1.0, the first PyPI release.
-Tracking: [v0.1.0 (#?)](https://github.com/pedrobtz/py-dazsubset/issues/?),
+Tracking: [v0.1.0 (#4)](https://github.com/pedrobtz/py-dazsubset/issues/4),
 with one sub-issue per stage;
-[PyPI-release (#?)](https://github.com/pedrobtz/py-dazsubset/issues/?).
+[PyPI-release (#18)](https://github.com/pedrobtz/py-dazsubset/issues/18).
 
 Adapted from the `pkg-roadmap` skill for R packages, as `py-dazmodel`'s
 and `py-dazflow`'s roadmaps are: GitHub Actions running pytest replace
@@ -49,19 +49,19 @@ checks something the stage introduces and later stages build on.
 
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| 0 | [Package identity](#stage-0--package-identity) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 1 | [Candidates and the common sample](#stage-1--candidates-and-the-common-sample) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 4 | [Rules and attrition](#stage-4--rules-and-attrition) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 5 | [Criteria and families](#stage-5--criteria-and-families) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 6 | [Finalists' refit](#stage-6--finalists-refit) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 7 | [Search, result and the file](#stage-7--search-result-and-the-file) | full | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 8 | [Examples and documentation site](#stage-8--examples-and-documentation-site) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 9 | [Assurance](#stage-9--assurance) | quick | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 10 | [Full CI](#stage-10--full-ci) | full | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
-| 12 | [Review](#stage-12--review) | full | [#?](https://github.com/pedrobtz/py-dazsubset/issues/?) | | |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#5](https://github.com/pedrobtz/py-dazsubset/issues/5) | [#19](https://github.com/pedrobtz/py-dazsubset/pull/19) | 2026-12-17 |
+| 1 | [Candidates and the common sample](#stage-1--candidates-and-the-common-sample) | quick | [#6](https://github.com/pedrobtz/py-dazsubset/issues/6) | | |
+| 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#7](https://github.com/pedrobtz/py-dazsubset/issues/7) | | |
+| 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#8](https://github.com/pedrobtz/py-dazsubset/issues/8) | | |
+| 4 | [Rules and attrition](#stage-4--rules-and-attrition) | quick | [#9](https://github.com/pedrobtz/py-dazsubset/issues/9) | | |
+| 5 | [Criteria and families](#stage-5--criteria-and-families) | quick | [#10](https://github.com/pedrobtz/py-dazsubset/issues/10) | | |
+| 6 | [Finalists' refit](#stage-6--finalists-refit) | quick | [#11](https://github.com/pedrobtz/py-dazsubset/issues/11) | | |
+| 7 | [Search, result and the file](#stage-7--search-result-and-the-file) | full | [#12](https://github.com/pedrobtz/py-dazsubset/issues/12) | | |
+| 8 | [Examples and documentation site](#stage-8--examples-and-documentation-site) | quick | [#13](https://github.com/pedrobtz/py-dazsubset/issues/13) | | |
+| 9 | [Assurance](#stage-9--assurance) | quick | [#14](https://github.com/pedrobtz/py-dazsubset/issues/14) | | |
+| 10 | [Full CI](#stage-10--full-ci) | full | [#15](https://github.com/pedrobtz/py-dazsubset/issues/15) | | |
+| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#16](https://github.com/pedrobtz/py-dazsubset/issues/16) | | |
+| 12 | [Review](#stage-12--review) | full | [#17](https://github.com/pedrobtz/py-dazsubset/issues/17) | | |
 
 The two `full` feature stages:
 
@@ -76,8 +76,8 @@ The two `full` feature stages:
 
 ## Stage 0 — Package identity
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#5](https://github.com/pedrobtz/py-dazsubset/issues/5), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -127,8 +127,8 @@ and checked by CI on every pull request.
 
 ## Stage 1 — Candidates and the common sample
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#6](https://github.com/pedrobtz/py-dazsubset/issues/6), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -179,8 +179,8 @@ that names the series and the period.
 
 ## Stage 2 — Moments, fits and collinearity
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#7](https://github.com/pedrobtz/py-dazsubset/issues/7), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `full` — every later stage checks its numbers against
 statsmodels to 1e-8, so the fits from moments must agree on every OS,
@@ -230,8 +230,8 @@ refused by the pivot test.
 
 ## Stage 3 — Naive engine and custom steps
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#8](https://github.com/pedrobtz/py-dazsubset/issues/8), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -287,8 +287,8 @@ ranked list as brute force.
 
 ## Stage 4 — Rules and attrition
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#9](https://github.com/pedrobtz/py-dazsubset/issues/9), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -329,8 +329,8 @@ predicate would, serialises as data, and counts what it rejects.
 
 ## Stage 5 — Criteria and families
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#10](https://github.com/pedrobtz/py-dazsubset/issues/10), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -370,8 +370,8 @@ model.
 
 ## Stage 6 — Finalists' refit
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#11](https://github.com/pedrobtz/py-dazsubset/issues/11), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -415,8 +415,8 @@ that the refit is the model the search scored.
 
 ## Stage 7 — Search, result and the file
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#12](https://github.com/pedrobtz/py-dazsubset/issues/12), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `full` — the search id must be the same on every OS and Python
 version, and the installed wheel's file must load in `dazmodel`
@@ -469,8 +469,8 @@ has an answer.
 
 ## Stage 8 — Examples and documentation site
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#13](https://github.com/pedrobtz/py-dazsubset/issues/13), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -513,8 +513,8 @@ Get started page and the API reference, as `py-dazmodel`'s site.
 
 ## Stage 9 — Assurance
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#14](https://github.com/pedrobtz/py-dazsubset/issues/14), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `quick`.
 
@@ -547,8 +547,8 @@ oracle, and the gaps found are filed.
 
 ## Stage 10 — Full CI
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#15](https://github.com/pedrobtz/py-dazsubset/issues/15), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `full`.
 
@@ -574,8 +574,8 @@ fixed.
 
 ## Stage 11 — v0.1.0 readiness
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#16](https://github.com/pedrobtz/py-dazsubset/issues/16), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `full`.
 
@@ -607,8 +607,8 @@ fixed.
 
 ## Stage 12 — Review
 
-**Issue.** [#?](https://github.com/pedrobtz/py-dazsubset/issues/?), sub-issue of
-[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/?).
+**Issue.** [#17](https://github.com/pedrobtz/py-dazsubset/issues/17), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/py-dazsubset/issues/4).
 
 **CI.** `full`.
 

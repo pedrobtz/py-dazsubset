@@ -48,10 +48,12 @@ apply and are not imported.
 
 ## Current state
 
-Empty repository as of 2026-12-17: the design, this file and an
-unexecuted Get started page. No `pyproject.toml`, source, tests or CI
-yet. The roadmap in `.agents/roadmap.md`, written by `pkg-roadmap`, takes
-it to v0.1.0.
+Stage 0 (#5, 2026-12-17): an installable, empty package (`__version__`
+only), its CI and the brute-force test helper; no search code yet. The
+roadmap in `.agents/roadmap.md`, written by `pkg-roadmap`, takes it to
+v0.1.0. `dazmodel` comes from a `py-dazmodel` commit pinned in
+`[tool.uv.sources]` until it is on PyPI (Stage 11); to move the pin, edit
+its `rev` and run `uv lock`.
 
 ## Versions and dependents
 
@@ -63,11 +65,27 @@ it to v0.1.0.
 
 ## Commands
 
-None yet. The layout follows `py-dazmodel`: `src/dazsubset/`, uv, ruff
-and pytest, so once `pyproject.toml` exists the loop is `uv sync`,
-`uv run pytest`, `uv run ruff check .` and `uv run ruff format .`. The
-build backend depends on the kernel language (Q2), so it is chosen when
-the compiled engine is planned.
+```sh
+uv sync                                  # the package, its dependencies and the dev group
+uv run pytest                            # random order (pytest-randomly prints the seed)
+uv run pytest -n auto --cov=dazsubset    # what CI's quick profile runs
+HYPOTHESIS_PROFILE=full uv run pytest    # ten times the hypothesis examples
+uv run ruff check .
+uv run ruff format --check .             # `uv run ruff format .` to apply
+uv build                                 # sdist and wheel; the sdist leaves out .agents/, docs/, CLAUDE.md
+```
+
+Warnings are errors in pytest (`filterwarnings = ["error"]`). The build
+backend is hatchling while the package is pure Python; it changes when
+the compiled engine is planned (Q2).
+
+CI is `.github/workflows/ci.yml`, adapted from `py-dazmodel`'s: the
+`quick` profile (ruff and pytest with coverage on Ubuntu, Python 3.13)
+on pull requests, the `full` profile (Ubuntu and Windows × 3.12 to 3.14,
+macOS × 3.12 and 3.14, lowest direct dependencies, sdist and wheel with
+`twine check`) on pushes to `main`, on dispatch and on pull requests
+labelled `full-ci`. A pull request of Markdown and `.agents/` only, other
+than `README.md`, skips every job after `changes`.
 
 ## Architecture
 
@@ -112,7 +130,18 @@ All are fixed by the design; each breaks a promise the package makes.
 
 ## Testing
 
-None yet. The design's oracles: the naive engine for the compiled one
-(§6); statsmodels refits for stage-1 fits (§10.1) and for every fold of
-the cross-validation (§5.4); `dm.from_statsmodels`' parity check for the
-file.
+`tests/`, one file per area (`test_<area>.py`), named in each roadmap
+stage. `tests/conftest.py` loads the hypothesis profile from
+`HYPOTHESIS_PROFILE` (`quick` by default, `full` in the full CI
+profile). `tests/brute.py` is the brute-force oracle, imported as
+`import brute`: `subsets(p, sizes)` (by size, then lexicographic),
+`fit` and `fit_all(X, y, sizes, F=None, method="lstsq" | "statsmodels")`
+returning `Fit` records (`params` as constant, fixed terms, subset;
+`alpha`, `gamma`, `beta`, `rss`, `sigma2`, `cov`, `cov_beta`, `rank`,
+`collinear`), and `generate(seed, n, p, f=0, collinear=False)`;
+`tests/test_brute.py` holds it to statsmodels.
+
+The design's oracles: the naive engine for the compiled one (§6);
+statsmodels refits for stage-1 fits (§10.1) and for every fold of the
+cross-validation (§5.4); `dm.from_statsmodels`' parity check for the
+file. `.agents/assurance.md` names the test that carries each one.
