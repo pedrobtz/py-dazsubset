@@ -10,6 +10,10 @@ with a pivot below `tol` is collinear: it is refused and nothing is solved for i
 The factor, the solves and ``G_SS⁻¹`` are triangular sweeps on the tested factor, so
 no `numpy.linalg` routine ever sees a subset's matrix.
 
+No `np.einsum` here or in `Moments` sums over an axis of length 0: NumPy 2.5's einsum
+can read an element of an empty operand, whose buffer is uninitialised memory, so a
+sum over no term is written as 0 (design D26).
+
 `ols` is the standardised-scale fit the engines call (design §6.1); `Moments.fit_batch`
 puts its result on the caller's scale.
 """
@@ -74,7 +78,7 @@ def cholesky(A: np.ndarray, n: int, tol: float) -> tuple[np.ndarray, np.ndarray,
     ok = np.ones(B, dtype=bool)
     for j in range(k):
         row = L[:, j, :j]
-        d = A[:, j, j] - np.einsum("bi,bi->b", row, row)
+        d = A[:, j, j] - np.einsum("bi,bi->b", row, row) if j else A[:, j, j]
         pj = d / n
         pivot[:, j] = np.where(ok, pj, np.nan)
         ok &= pj >= tol  # False for NaN
@@ -83,7 +87,9 @@ def cholesky(A: np.ndarray, n: int, tol: float) -> tuple[np.ndarray, np.ndarray,
         root = np.sqrt(np.where(ok, d, 1.0))
         L[:, j, j] = root
         if j + 1 < k:
-            below = A[:, j + 1 :, j] - np.einsum("bmi,bi->bm", L[:, j + 1 :, :j], row)
+            below = A[:, j + 1 :, j]
+            if j:
+                below = below - np.einsum("bmi,bi->bm", L[:, j + 1 :, :j], row)
             L[:, j + 1 :, j] = below / root[:, None]
     return L, pivot, ok
 
@@ -92,15 +98,19 @@ def forward(L: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Solve ``L x = b`` for each lower-triangular L of a batch; b is (B, k)."""
     x = np.empty_like(b)
     for i in range(L.shape[-1]):
-        x[:, i] = (b[:, i] - np.einsum("bj,bj->b", L[:, i, :i], x[:, :i])) / L[:, i, i]
+        r = b[:, i] - np.einsum("bj,bj->b", L[:, i, :i], x[:, :i]) if i else b[:, i]
+        x[:, i] = r / L[:, i, i]
     return x
 
 
 def backward(L: np.ndarray, z: np.ndarray) -> np.ndarray:
     """Solve ``Lᵀ x = z`` for each lower-triangular L of a batch; z is (B, k)."""
     x = np.empty_like(z)
-    for i in reversed(range(L.shape[-1])):
-        x[:, i] = (z[:, i] - np.einsum("bj,bj->b", L[:, i + 1 :, i], x[:, i + 1 :])) / L[:, i, i]
+    k = L.shape[-1]
+    for i in reversed(range(k)):
+        last = i == k - 1
+        r = z[:, i] if last else z[:, i] - np.einsum("bj,bj->b", L[:, i + 1 :, i], x[:, i + 1 :])
+        x[:, i] = r / L[:, i, i]
     return x
 
 
@@ -110,7 +120,8 @@ def inverse(L: np.ndarray) -> np.ndarray:
     W = np.zeros((B, k, k))
     eye = np.eye(k)
     for i in range(k):
-        W[:, i, :] = (eye[i] - np.einsum("bj,bjm->bm", L[:, i, :i], W[:, :i, :])) / L[:, i, i, None]
+        r = eye[i] - np.einsum("bj,bjm->bm", L[:, i, :i], W[:, :i, :]) if i else eye[i]
+        W[:, i, :] = r / L[:, i, i, None]
     return W
 
 
@@ -153,7 +164,10 @@ def ols(
     beta = np.full((B, k), np.nan)
     rss = np.full(B, np.nan)
     ginv = np.full((B, k, k), np.nan)
-    if ok.any():
+    if k == 0:
+        # The model of the constant and the fixed terms: nothing to solve.
+        rss[:] = max(s, 0.0)
+    elif ok.any():
         Lo = L[ok]
         z = forward(Lo, cs[ok])
         beta[ok] = backward(Lo, z)

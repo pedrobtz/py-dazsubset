@@ -511,18 +511,23 @@ class Moments:
         mF, mX, my = self._shift[:f], self._shift[f:-1], self._shift[-1]
         zF, zX, zy = self._m[:f], self._m[f:-1], self._m[-1]  # sums of the standardised rows
         bt = std.beta
+
+        def dot(spec: str, a: np.ndarray, b: np.ndarray, length: int) -> np.ndarray:
+            # A sum over no term is 0; einsum may read an empty operand (design D26).
+            return np.einsum(spec, a, b) if length else np.zeros(B)
+
         if f:
             # The fixed terms' coefficients: C_FF⁻¹ (C_Fy - C_FX,S β̃) = L⁻ᵀ (w - W_S β̃).
-            r = self._w[None, :] - np.einsum("fbk,bk->bf", self._W[:, idx], bt)
-            gt = np.einsum("bf,fg->bg", r, self._Linv)
+            r = self._w[None, :]
+            if k:
+                r = r - np.einsum("fbk,bk->bf", self._W[:, idx], bt)
+            gt = np.einsum("bf,fg->bg", np.broadcast_to(r, (B, f)), self._Linv)
         else:
             gt = np.zeros((B, 0))
-        at = (zy - np.einsum("bf,f->b", gt, zF) - np.einsum("bk,bk->b", bt, zX[idx])) / n
+        at = (zy - dot("bf,f->b", gt, zF, f) - dot("bk,bk->b", bt, zX[idx], k)) / n
         beta = bt * sy / sX[idx]
         gamma = gt * sy / sF
-        alpha = (
-            my + sy * at - np.einsum("bf,f->b", gamma, mF) - np.einsum("bk,bk->b", beta, mX[idx])
-        )
+        alpha = my + sy * at - dot("bf,f->b", gamma, mF, f) - dot("bk,bk->b", beta, mX[idx], k)
         rss = std.rss * sy**2
         dof = n - k - 1 - f
         if dof > 0:

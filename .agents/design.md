@@ -335,6 +335,9 @@ Settled 2026-12-17 (Stage 2):
   sweeps on the tested factor (`dazsubset._fit`), the fixed terms'
   factor included, so no `numpy.linalg` routine sees a subset's matrix;
   a test runs the fits with those routines replaced by failures.
+- **No sum over nothing:** no `np.einsum` in the fits contracts an axis
+  of length 0 (no fixed term, the empty subset, a sweep's first step);
+  such a sum is written as 0 (D26).
 
 ### 5.4 Cross-validation (0.2)
 
@@ -1343,6 +1346,16 @@ Each decision has its date and, where it came from the review of
   zero on their natural scale (§5.1, "Precision"). The normal equations
   are accurate to κ ε by construction, so a flat elementwise 1e-10 would
   fail on correct fits of correlated lags.
+- **D26 (2026-12-17, Stage 2), no einsum over an empty axis:** a sum
+  over no term (no fixed term, the empty subset, the first step of a
+  triangular sweep) is written as 0, never left to `np.einsum`. NumPy
+  2.5.5's einsum can read an element of an operand along a contracted
+  axis of length 0, and an empty array's buffer is uninitialised memory:
+  on the full profile's Windows legs that memory held a NaN, and the
+  intercept of a fold's fit with no fixed term came out NaN now and then.
+  An empty operand backed by NaN reproduces it on every platform; the
+  tests back every empty operand so, and fail a call that sums over an
+  axis of length 0 (§5.3).
 
 ## 16. Roadmap
 

@@ -141,6 +141,11 @@ All are fixed by the design; each breaks a promise the package makes.
 - **Collinear subsets are rejected, not solved.** The Cholesky pivot
   `1 − R²_j` below 1e-8 rejects a subset (§5.3); never call `solve` on an
   untested matrix.
+- **No `np.einsum` sums over an axis of length 0** (no fixed term, the
+  empty subset, a sweep's first step): write that sum as 0. NumPy 2.5's
+  einsum can read an empty operand's uninitialised buffer, which gave NaN
+  intercepts on Windows (D26); `tests/test_moments.py` backs empty
+  operands with NaN and fails such a call.
 - **Rules are data, and so is everything hashed.** Rules and steps are
   recorded in `set.search`, which the set id hashes; anything that
   depends on the machine or timing goes to the unhashed `set.run`
