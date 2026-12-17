@@ -1,0 +1,112 @@
+name: Mutation
+
+# Mutation testing with mutmut (roadmap Stage 9; configuration in pyproject.toml,
+# [tool.mutmut]), as py-dazmodel's mutation.yml does. It mutates the moments
+# (_moments.py), the fits and their pivot test (_fit.py), the rules (_rules.py) and
+# the criteria (_criteria.py), and runs their oracle tests in file order, under
+# hypothesis' derandomised `mutation` profile, against every mutant. The survivors
+# are listed in the job summary, by module and by function, and uploaded as an
+# artefact, to be read; .agents/assurance.md (Mutation) says what was done with them.
+#
+# It runs weekly and on demand. A pull request runs it only when labelled
+# `mutation`, so it costs nothing per pull request, and, as in ci.yml, a `changes`
+# job skips it when the pull request changes only Markdown or .agents/. It gates
+# nothing: a survivor is something to read, not a failure.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays, 05:17 UTC
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON_DOWNLOADS: automatic
+  # The same verdict on every run: hypothesis draws its examples from a fixed seed.
+  HYPOTHESIS_PROFILE: mutation
+
+jobs:
+  changes:
+    # A label other than `mutation` runs nothing, not even this job.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'mutation'
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: Does the change reach code?
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BASE...$HEAD")
+          printf '%s\n' "$files"
+          # Documentation only, as ci.yml decides it: every changed file is Markdown
+          # or under .agents/, other than README.md.
+          if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -vE '(\.md$|^\.agents/)' > /dev/null \
+             && ! printf '%s\n' "$files" | grep -qx 'README.md'; then
+            echo "Documentation only: mutation testing skipped."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  mutmut:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+      - run: uv sync --frozen
+      - name: mutmut run
+        run: uv run --frozen mutmut run --max-children 4
+      - name: Survivors
+        if: always()
+        shell: bash
+        run: |
+          uv run --frozen mutmut results --all true > mutants.txt || true
+          grep -E ': survived$' mutants.txt > survivors.txt || true
+          {
+            echo "## Mutation testing"
+            echo
+            echo "Mutants by module and status:"
+            echo
+            echo '```'
+            sed -E 's/^dazsubset\.([a-z_]+)\..*: (.*)$/\1 \2/' mutants.txt | sort | uniq -c || true
+            echo '```'
+            echo
+            echo "Survivors by function:"
+            echo
+            echo '```'
+            sed 's/__mutmut_[0-9]*: survived//' survivors.txt | sort | uniq -c | sort -rn || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutmut-survivors
+          path: |
+            mutants.txt
+            survivors.txt
+            mutants/mutmut-stats.json
+          if-no-files-found: ignore

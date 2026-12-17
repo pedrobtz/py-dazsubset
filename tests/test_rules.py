@@ -16,6 +16,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import types
 
 import brute
 import numpy as np
@@ -28,7 +29,7 @@ from hypothesis import strategies as st
 from spaces import frame_of, space_of
 
 import dazsubset as ds
-from dazsubset import _engine
+from dazsubset import _engine, _rules
 
 SERIES = ["a", "b", "c"]
 TERMS = [
@@ -135,6 +136,28 @@ def test_structural_rules_admit_exactly_what_their_predicate_admits(seed, rules,
         scored = {m for m in admitted if not rulebrute.collinear(space, m)}
         assert scored_by_size(ranking, k) == scored, f"k={k}: the subsets scored"
         assert ranking.attrition[k].collinear == len(admitted) - len(scored)
+
+
+@given(seed=st.integers(0, 2**32 - 1), rules=structural())
+def test_admits_is_the_structural_predicate_on_any_model(seed, rules):
+    # Mutation testing (Stage 9): `RuleSet.admits`, which a custom step reads as
+    # ``ctx.rules``, judged on every model of one to four terms in either order, the
+    # ones without the required terms or series included. The default enumeration
+    # hands it only the models it admits, so the search alone cannot tell.
+    mom = frame_space(seed)
+    space = rulebrute.Space.of(mom)
+    data = [r.to_dict() for r in rules]
+    try:
+        rs = ds.rules.ruleset(rules, mom, (1, 3))
+    except ds.RuleError:
+        assert contradiction(space, data)
+        return
+    for width in (1, 2, 3, 4):
+        idx = np.array(list(itertools.combinations(range(space.p), width)), dtype=np.intp)
+        expected = [rulebrute.admits(space, data, m) for m in idx.tolist()]
+        assert rs.admits(idx).tolist() == expected, f"width {width}"
+        assert rs.admits(idx[:, ::-1].copy()).tolist() == expected, f"width {width}, reversed"
+    assert rs.admits(np.zeros((0, 2), dtype=np.intp)).tolist() == []
 
 
 class Spy(ds.steps.Combinations):
@@ -306,6 +329,52 @@ def test_a_term_the_fixed_terms_explain_has_no_correlation_and_is_collinear():
     got = search(mom, [ds.max_abs_corr(0.0)], k=2).attrition[2]
     assert got.rejected["max_abs_corr"] == 1  # (x0, x1), which are correlated
     assert got.collinear == 2 and got.scored == 0  # (x0, x2) and (x1, x2)
+
+
+@pytest.mark.parametrize("j", [0, 2])
+def test_a_term_nearly_explained_by_the_fixed_terms_has_no_correlation_whatever_its_place(j):
+    # Mutation testing (Stage 9): x_j is f0 rescaled plus a trace of noise, so its own
+    # pivot given f0, about 2e-11, is below tol, and its residual is that noise. Its
+    # correlations are 0, first or last in a pair, and the pivot test refuses it: of
+    # the pairs, the one without it is rejected by max_abs_corr(0), the two with it are
+    # collinear; the model of all three is rejected by max_abs_corr(0), for its other pair.
+    X, y, F = brute.generate(4, n=30, p=3, f=1)
+    noise = np.random.default_rng(4).standard_normal(30)
+    X[:, j] = 2.0 * F[:, 0] - 1.0 + 1e-5 * noise
+    mom = ds.moments(space_of(1), frame_of(X, y, F))
+    assert 0 < mom.G[j, j] / mom.n < 1e-10
+    ranking = search(mom, [ds.max_abs_corr(0.0)], k=(2, 3))
+    two, three = ranking.attrition[2], ranking.attrition[3]
+    assert two.rejected["max_abs_corr"] == 1
+    assert two.collinear == 2 and two.scored == 0
+    assert three.rejected["max_abs_corr"] == 1 and three.collinear == 0
+
+
+def test_a_term_whose_own_pivot_equals_tol_has_its_correlations_read():
+    # Mutation testing (Stage 9): the pivot test admits a pivot equal to tol (design
+    # §5.3), so max_abs_corr reads that term's correlations. tol is set to the smallest
+    # of the terms' own pivots, G_jj / n, about 1: every pair is then collinear to the
+    # pivot test, but max_abs_corr(0), which comes first, rejects every pair.
+    X, y, F = brute.generate(6, n=30, p=3, f=0)
+    df = frame_of(X, y, F)
+    first = ds.moments(space_of(0), df)
+    tol = float(np.min(np.diagonal(first.G) / first.n))
+    mom = ds.moments(space_of(0), df, tol=tol)
+    assert mom.fit([int(np.argmin(np.diagonal(first.G)))]).ok
+    got = search(mom, [ds.max_abs_corr(0.0)], k=2).attrition[2]
+    assert got.rejected["max_abs_corr"] == 3 and got.collinear == 0
+
+
+def test_a_correlation_rounded_above_1_is_1():
+    # Mutation testing (Stage 9): |G_01| / (√G_00 √G_11) of these moments rounds to
+    # 1 + 2.2e-16 in IEEE arithmetic (each step correctly rounded, so on every platform);
+    # by Cauchy-Schwarz a correlation is at most 1. The moments are given directly: those
+    # of x1 = 3 x0 + 1 round differently under OpenBLAS and Accelerate.
+    a, b, c = 30.000000000000004, 30.000000000000004, 29.999999999999996
+    G = np.array([[a, b], [b, c]])
+    assert b / (np.sqrt(a) * np.sqrt(c)) > 1.0
+    moments = types.SimpleNamespace(G=G, n=30, tol=1e-8)
+    assert _rules._partial_corr(moments).tolist() == [[0.0, 1.0], [1.0, 0.0]]
 
 
 def test_a_pair_nearly_the_fixed_trend_is_caught_by_max_vif_not_max_abs_corr():
@@ -559,6 +628,88 @@ def test_a_sign_is_allowed_on_a_series_of_one_term_or_at_size_one():
     search(frame_space(1, signs={"b": 0}), [], k=2)  # no expectation, nothing to refuse
 
 
+def test_a_sign_is_allowed_on_a_series_whose_one_term_is_required_or_beside_a_required_term():
+    # Mutation testing (Stage 9): a required term counts once, for its own series only.
+    search(arrays(1, 20, 3, 0, signs={"x1": -1}), [ds.require("x1[t]")], k=2)
+    search(arrays(1, 20, 3, 0, signs={"x1": -1}), [ds.require("x0[t]")], k=2)
+
+
+@pytest.mark.parametrize(
+    ("rules", "signs", "message"),
+    [
+        (
+            [],
+            {"b": 1},
+            "the series 'b' has an expected sign but may enter a model more than once (4 "
+            "terms); the coefficients of its terms then routinely alternate, and theory "
+            "constrains their sum (design §7.2): declare ds.one_per_base(), or exclude its "
+            "other terms",
+        ),
+        (
+            [ds.require("b[t]")],
+            {"b": 1},
+            "the series 'b' has an expected sign but may enter a model more than once (4 "
+            "terms); the coefficients of its terms then routinely alternate, and theory "
+            "constrains their sum (design §7.2): declare ds.one_per_base(), or exclude its "
+            "other terms",
+        ),
+        (  # at_least does not hold a series to one term; only at_most does
+            [ds.at_least(1, of=["b"])],
+            {"b": 1},
+            "the series 'b' has an expected sign but may enter a model more than once (4 "
+            "terms); the coefficients of its terms then routinely alternate, and theory "
+            "constrains their sum (design §7.2): declare ds.one_per_base(), or exclude its "
+            "other terms",
+        ),
+        (
+            [ds.one_per_base(), ds.sign("a", 1, chain="log")],
+            {},
+            "sign: no term of 'a' is through the chain 'log'",
+        ),
+        (
+            [
+                ds.one_per_base(),
+                ds.sign("a", 1, chain="diff(lag=1)"),
+                ds.sign("a", -1, chain="diff(lag=1)"),
+            ],
+            {},
+            "sign: the sign of 'a' through 'diff(lag=1)' is given twice",
+        ),
+    ],
+)
+def test_each_refused_sign_says_why_in_full(rules, signs, message):
+    # Mutation testing (Stage 9): the whole message, with the count of terms.
+    with pytest.raises(ds.RuleError) as err:
+        search(frame_space(1, signs=signs), rules, k=2)
+    assert str(err.value) == message
+    assert err.value.series == message.split("'")[1]
+
+
+def test_something_that_is_not_a_rule_is_refused_with_the_rules_to_build_one():
+    with pytest.raises(ds.RuleError) as err:
+        search(frame_space(1), [ds.one_per_base(), 3], k=2)
+    assert str(err.value) == (
+        "3 is not a rule: build one with ds.require, ds.exclude, ds.one_per_base, "
+        "ds.at_least, ds.at_most, ds.max_abs_corr, ds.max_vif, ds.sign or ds.custom, or "
+        "read one with ds.rule_from_dict"
+    )
+
+
+def test_a_coefficient_of_exactly_0_is_not_of_the_expected_sign():
+    # Mutation testing (Stage 9): x and y are patterns of ±1 whose cross-product is 0
+    # exactly, so x's coefficient is 0.0, which is neither positive nor negative: the
+    # sign rule rejects it (design §7.1, the sign of b must be the one expected).
+    index = pd.period_range("2000Q1", periods=8, freq="Q")
+    df = pd.DataFrame(
+        {"y": [1.0, 1, -1, -1, 1, 1, -1, -1], "x": [1.0, -1, 1, -1, 1, -1, 1, -1]}, index=index
+    )
+    space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]}, signs={"x": 1})
+    mom = ds.moments(space, df)
+    assert mom.fit([0]).beta[0] == 0.0
+    got = search(mom, [], k=1).attrition[1]
+    assert got.rejected["signs"] == 1 and got.scored == 0
+
+
 # --- rules refused -----------------------------------------------------------------------
 
 
@@ -611,8 +762,10 @@ def test_a_name_that_is_both_a_series_and_a_term_is_refused():
     df = frame(1, ["y", "b", "b[t]"], n=20)
     mom = ds.moments(ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]}), df)
     assert [t.name for t in mom.terms] == ["b[t]", "b[t][t]"]
-    with pytest.raises(ds.RuleError, match="'b\\[t\\]' is both a series and a term"):
+    with pytest.raises(ds.RuleError, match="'b\\[t\\]' is both a series and a term") as err:
         search(mom, [ds.require("b[t]")], k=1)
+    assert str(err.value) == "require: 'b[t]' is both a series and a term's name"
+    assert err.value.series == "b[t]"
 
 
 def test_a_single_rule_is_a_list_of_one():
@@ -650,6 +803,75 @@ def test_a_single_rule_is_a_list_of_one():
 def test_rule_values_are_checked(build, match):
     with pytest.raises(ds.RuleError, match=match):
         build()
+
+
+@pytest.mark.parametrize(
+    ("build", "message"),
+    [
+        (lambda: ds.require(""), "require's series or term is a name, a non-empty string, not ''"),
+        (lambda: ds.exclude(3), "exclude's series or term is a name, a non-empty string, not 3"),
+        (
+            lambda: ds.at_least(-1, tag="rates"),
+            "at_least's value is a number of terms, an integer of 0 or more, not -1",
+        ),
+        (
+            lambda: ds.at_most(1.5, tag="rates"),
+            "at_most's value is a number of terms, an integer of 0 or more, not 1.5",
+        ),
+        (lambda: ds.at_least(1, tag=""), "at_least's tag is a name, a non-empty string, not ''"),
+        (
+            lambda: ds.at_most(1, of=["a", ""]),
+            "a series in at_most's of= is a name, a non-empty string, not ''",
+        ),
+        (lambda: ds.at_least(1, of="ab"), "at_least's of= is a list of series, not 'ab'"),
+        (lambda: ds.at_least(1, of=[]), "at_least's of= lists no series"),
+        (lambda: ds.at_most(1, of=["a", "a"]), "at_most's of= lists a series twice: ['a', 'a']"),
+        (lambda: ds.max_abs_corr(-0.1), "max_abs_corr's value is a number from 0 to 1, not -0.1"),
+        (lambda: ds.max_abs_corr("0.8"), "max_abs_corr's value is a number from 0 to 1, not '0.8'"),
+        (lambda: ds.max_vif("2"), "max_vif's value is a number from 1 to inf, not '2'"),
+        (lambda: ds.sign("", 1), "sign's series is a name, a non-empty string, not ''"),
+        (lambda: ds.sign("a", 2), "the sign of 'a' is -1, 0 or 1, not 2"),
+    ],
+)
+def test_each_refusal_of_a_rules_value_says_which_value_of_which_rule(build, message):
+    # Mutation testing (Stage 9): the whole message, which names the rule and the value.
+    with pytest.raises(ds.RuleError) as err:
+        build()
+    assert str(err.value) == message
+    assert err.value.series == ("a" if message.startswith("the sign of") else None)
+
+
+def test_a_bad_chain_of_a_sign_names_the_series_and_the_chain():
+    with pytest.raises(ds.RuleError) as err:
+        ds.sign("a", 1, chain="nope(lag=1)")
+    assert str(err.value).startswith("sign's chain for 'a': 'nope(lag=1)' is not a chain: ")
+
+
+def test_rules_given_numpy_numbers_or_unsorted_series_hold_plain_canonical_values():
+    # Mutation testing (Stage 9): a rule keeps the value it checked, as a Python int or
+    # float, and its series sorted, so its record is JSON data in one spelling.
+    cases = [
+        (
+            ds.at_least(np.int64(2), of=["b", "a"]),
+            {"rule": "at_least", "value": 2, "of": ["a", "b"]},
+        ),
+        (ds.at_most(np.int8(1), tag="rates"), {"rule": "at_most", "value": 1, "tag": "rates"}),
+        (
+            ds.max_abs_corr(np.float32(0.5)),
+            {"rule": "max_abs_corr", "value": 0.5, "given": "fixed"},
+        ),
+        (ds.max_vif(np.int64(10)), {"rule": "max_vif", "value": 10.0}),
+        (ds.sign("a", np.int8(-1)), {"rule": "sign", "series": "a", "sign": -1, "chain": None}),
+    ]
+    for rule, record in cases:
+        d = rule.to_dict()
+        assert d == record
+        assert json.loads(json.dumps(d)) == record
+        for key in ("value", "sign"):
+            if key in record:
+                assert type(d[key]) is type(record[key])
+    assert ds.at_most(1, of=("c", "a", "b")).of == ("a", "b", "c")
+    assert ds.at_most(1, of=["b", "a"]) == ds.at_most(1, of=["a", "b"])
 
 
 def test_the_limits_of_the_values_are_accepted():
@@ -734,6 +956,44 @@ def test_a_custom_rule_is_recorded_by_name_and_source_and_rebuilt_by_import():
     assert d == {"rule": "custom", "custom": f"{__name__}:one_lagged_term", "sha256": sha}
     assert ds.rule_from_dict(d).fn is one_lagged_term
     assert not ds.rules.ruleset([ds.custom(one_lagged_term)], frame_space(1), (1,)).replayable
+
+
+class HouseRules:
+    """Custom rules held by a class: their qualname has a dot."""
+
+    @staticmethod
+    def one_lagged_term(batch, ctx):
+        return (ctx.lag[batch.idx] == 1).sum(axis=1) <= 1
+
+
+def test_a_custom_rule_of_a_dotted_qualname_is_rebuilt_by_import():
+    # Mutation testing (Stage 9): the qualname is followed attribute by attribute.
+    rule = ds.custom(HouseRules.one_lagged_term)
+    d = rule.to_dict()
+    assert d["custom"] == f"{__name__}:HouseRules.one_lagged_term"
+    assert ds.rule_from_dict(d).fn is HouseRules.one_lagged_term
+    assert ds.rule_from_dict(json.loads(json.dumps(d))) == rule
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (
+            {"rule": "custom", "custom": f"{__name__}:one_lagged_term", "sha256": "0" * 64},
+            f"the custom rule {__name__}:one_lagged_term imports, but its source is not the one "
+            "recorded (its SHA-256 differs)",
+        ),
+        (
+            {"rule": "custom", "custom": f"{__name__}:<lambda>", "sha256": None},
+            f"the custom rule {__name__}:<lambda> is not importable (a lambda or a local "
+            "function), so it cannot be rebuilt from the file alone",
+        ),
+    ],
+)
+def test_a_custom_rule_that_cannot_be_rebuilt_says_why(data, message):
+    with pytest.raises(ds.RuleError) as err:
+        ds.rule_from_dict(data)
+    assert str(err.value) == message
 
 
 @pytest.mark.parametrize(

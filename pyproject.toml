@@ -71,6 +71,32 @@ dev = [
     "pyarrow>=22",
     "twine>=6.1",
     "great-docs>=0.18.0",
+    "mutmut>=3.8.1",
+]
+
+# Mutation testing (roadmap Stage 9): `uv run mutmut run`, then `mutmut results`. It
+# runs on a schedule (.github/workflows/mutation.yml) and never gates a pull request.
+# mutmut copies the package into mutants/ and runs the oracle tests of the mutated
+# modules, the moments (_moments.py), the fits and their pivot test (_fit.py), the
+# rules (_rules.py) and the criteria (_criteria.py), in file order, under hypothesis'
+# derandomised `mutation` profile, against every mutant.
+[tool.mutmut]
+source_paths = ["src"]
+only_mutate = [
+    "src/dazsubset/_moments.py",
+    "src/dazsubset/_fit.py",
+    "src/dazsubset/_rules.py",
+    "src/dazsubset/_criteria.py",
+]
+pytest_add_cli_args = ["-p", "no:randomly", "-p", "no:cacheprovider", "-p", "no:xdist", "-q"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_moments.py",
+    "tests/test_collinearity.py",
+    "tests/test_rules.py",
+    "tests/test_attrition.py",
+    "tests/test_size.py",
+    "tests/test_criteria.py",
+    "tests/test_explain.py",
 ]
 
 [tool.ruff]

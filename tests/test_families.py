@@ -16,6 +16,7 @@ import math
 from typing import ClassVar
 
 import numpy as np
+import pandas as pd
 import pytest
 import rulebrute
 from hypothesis import example, given
@@ -242,3 +243,42 @@ def test_a_ranking_from_a_keep_step_without_families_has_none():
     assert ranking.family is None
     with pytest.raises(ValueError, match="famil"):
         ranking.leaders()
+
+
+@pytest.mark.parametrize("p", [63, 64, 65])
+def test_families_of_up_to_and_over_64_series_equal_a_brute_force_grouping(p):
+    # A family's key is the set of its series as bits, one 64-bit word per 64 series:
+    # 63 and 64 series fit one word, the 65th is the first of a second (Stage 9,
+    # coverage). Each series has one term, so every family has one member; keys that
+    # merged two families would drop the worse of the two, with variants = 1.
+    rng = np.random.default_rng(p)
+    n = 40
+    X = rng.standard_normal((n, p))
+    y = X[:, 3] - 0.5 * X[:, p - 1] + rng.standard_normal(n)
+    index = pd.period_range("2000Q1", periods=n, freq="Q")
+    data = {"y": y} | {f"x{j:02d}": X[:, j] for j in range(p)}
+    space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
+    mom = ds.moments(space, pd.DataFrame(data, index=index))
+    assert len({t.series for t in mom.terms}) == p
+    ranking = ds.engine.naive()(mom, k=(1, 2), top=ALL, variants=1)
+    expected = brute_families(mom, [], (1, 2), ALL, 1)
+    assert len(expected) == p + p * (p - 1) // 2
+    assert_is(ranking, expected)
+
+
+@pytest.mark.parametrize("m", [1, 63, 64, 65, 128, 129])
+def test_two_family_keys_are_equal_exactly_when_their_sets_of_series_are(m):
+    # The bit keys of `Families`, one 64-bit word per 64 series, straddled at the word
+    # boundaries (Stage 9, coverage). Oracle: Python's frozenset of the series.
+    from dazsubset._steps import _family_keys
+
+    rng = np.random.default_rng(m)
+    base = np.repeat(np.arange(m), 2)  # two terms of each series
+    idx = rng.integers(0, len(base), size=(400, 3))
+    idx[:20] = len(base) - 1  # the last series alone, three times
+    keys = _family_keys(base, idx)
+    assert keys.shape == (400, max(1, (m + 63) // 64))
+    sets = [frozenset(base[row].tolist()) for row in idx]
+    for i in range(len(idx)):
+        same = (keys == keys[i]).all(axis=1)
+        assert same.tolist() == [s == sets[i] for s in sets]

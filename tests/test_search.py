@@ -320,6 +320,23 @@ def test_progress_true_draws_one_line_on_stderr(capsys):
     )
 
 
+def test_progress_true_without_a_count_draws_the_subsets_done(capsys):
+    # Stage 9, coverage: no total to divide by. 12 subsets of one term in one batch.
+    class Uncounted(ds.steps.Combinations):
+        count = None
+
+    run(6, 1, rules=[], engine=ds.engine.naive(enumerate=Uncounted()), progress=True)
+    assert capsys.readouterr().err == "\rdazsubset: 12 subsets\n"
+
+
+def test_progress_true_draws_nothing_when_no_batch_is_scored(capsys):
+    # Stage 9, coverage: no subset of one term holds two terms of a, so no batch
+    # reaches the progress line and closing it writes no newline either.
+    _, _, res = run(6, 1, rules=[ds.at_least(2, of=["a"])], progress=True)
+    assert res.ranking.counts == {1: 0}
+    assert capsys.readouterr() == ("", "")
+
+
 @pytest.mark.parametrize("progress", [False, None])
 def test_no_progress_writes_nothing(capsys, progress):
     run(6, 1, progress=progress)
@@ -359,6 +376,19 @@ def test_the_result_is_a_read_only_sequence_of_finalists():
     with pytest.raises(TypeError):
         res.inputs["seed"] = 1
     assert repr(res).startswith(f"<SearchResult {res.id[:15]}… of y[t]: 4 finalists")
+
+
+def test_table_without_families_has_no_family_and_no_other_member():
+    # Stage 9, coverage: with a keep step that forms no families (TopN), every finalist
+    # row has no family and an empty `also`, though other entries are kept.
+    _, _, res = run(8, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=3)
+    t = res.table()
+    fin = t[t["kind"] == "finalist"]
+    assert len(res.ranking) > len(res) == len(fin)
+    assert fin["entry"].tolist() == [res.ranking.idx.index(f.idx) + 1 for f in res]
+    assert fin["terms"].tolist() == [f.terms for f in res]
+    assert fin["also"].tolist() == [()] * len(res)
+    assert fin["family"].isna().all()
 
 
 def test_table_lists_the_finalists_then_the_reference_rows():

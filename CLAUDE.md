@@ -48,6 +48,11 @@ apply and are not imported.
 
 ## Current state
 
+Stage 9 (#14, 2026-12-17): assurance, no new feature. Mutation testing
+with mutmut on the moments, the fits and their pivot test, the rules and
+the criteria (`.github/workflows/mutation.yml`, `[tool.mutmut]`), its
+survivors read in `.agents/assurance.md` (Mutation), and tests for the
+survivors and the coverage gaps that marked a missing oracle.
 Stage 8 (#13, 2026-12-17): the documentation site (great-docs,
 `docs/great-docs.yml`, README as the home page, the executed
 `docs/user_guide/get-started.qmd`, a reference group for every public
@@ -106,7 +111,17 @@ uv run ruff format --check .             # `uv run ruff format .` to apply
 uv build                                 # sdist and wheel; the sdist leaves out .agents/, docs/, CLAUDE.md
 uv run python tools/make_examples.py     # rewrite examples/ (then check the guide's output)
 uv run great-docs build                  # the site, in docs/_site/; needs Quarto on PATH
+HYPOTHESIS_PROFILE=mutation uv run mutmut run   # mutation testing ([tool.mutmut]), then
+uv run mutmut results                    # the survivors; `mutmut show <name>` prints one's diff
 ```
+
+mutmut copies the package into `mutants/` (ignored) and forks one
+process per mutant. Run it with `HYPOTHESIS_PROFILE=mutation`, as the
+workflow does, so a test gives the same verdict against every mutant. On
+macOS, set `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` and
+`VECLIB_MAXIMUM_THREADS=1` too, as in `py-dazmodel`: a forked child that
+calls scipy (through statsmodels) can otherwise crash. Linux, where the
+workflow runs, needs neither.
 
 Warnings are errors in pytest (`filterwarnings = ["error"]`). The build
 backend is hatchling while the package is pure Python; it changes when
@@ -130,6 +145,16 @@ pasted, and `tests/test_guide.py` runs every Python block and compares
 (numbers to 1e-9). After a change that moves a printed number, rerun the
 page and paste the new output; after a change to `tools/make_examples.py`
 or to the search, rerun the script too.
+
+Mutation (`.github/workflows/mutation.yml`, roadmap Stage 9): mutmut on
+`_moments.py`, `_fit.py`, `_rules.py` and `_criteria.py` against the
+test modules `[tool.mutmut]` lists, weekly, on dispatch and on a pull
+request labelled `mutation` (never otherwise, and not on a pull request
+of Markdown and `.agents/` only). It gates nothing: the survivors are in
+the job summary and an artefact, to be read. `.agents/assurance.md`
+(Mutation) lists the equivalent survivors with their reasons; a new
+survivor that marks a missing oracle gets a test, or an issue labelled
+`gap`.
 
 ## Architecture
 
@@ -269,7 +294,8 @@ All are fixed by the design; each breaks a promise the package makes.
 `tests/`, one file per area (`test_<area>.py`), named in each roadmap
 stage. `tests/conftest.py` loads the hypothesis profile from
 `HYPOTHESIS_PROFILE` (`quick` by default, `full` in the full CI
-profile). `tests/brute.py` is the brute-force oracle, imported as
+profile, `mutation`, derandomised, in the mutation workflow).
+`tests/brute.py` is the brute-force oracle, imported as
 `import brute`: `subsets(p, sizes)` (by size, then lexicographic),
 `fit` and `fit_all(X, y, sizes, F=None, method="lstsq" | "statsmodels")`
 returning `Fit` records (`params` as constant, fixed terms, subset;
