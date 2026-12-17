@@ -1,6 +1,6 @@
 """The errors `dazsubset` raises on purpose."""
 
-__all__ = ["CandidatesError", "RuleError"]
+__all__ = ["CandidatesError", "RefitError", "RuleError"]
 
 
 class CandidatesError(ValueError):
@@ -57,3 +57,35 @@ class RuleError(ValueError):
     def __init__(self, message: str, *, series: str | None = None):
         super().__init__(message)
         self.series = series
+
+
+class RefitError(RuntimeError):
+    """A finalist's refit is not the model the search scored (design §10.1).
+
+    statsmodels' RSS of the refit and the stage-1 RSS from the moments differ by
+    more than a relative 1e-8: a standing check of the engines against
+    statsmodels. It is a fault in `dazsubset`, not in the data, so it is not a
+    `ValueError`.
+
+    Parameters
+    ----------
+    message
+        Both values and the model's terms.
+    refit
+        The refit's RSS, statsmodels' ``ssr``.
+    stage1
+        The RSS of the same model fitted from the moments.
+    terms
+        The model's candidate terms, by name.
+
+    Attributes
+    ----------
+    refit, stage1 : float
+    terms : tuple of str
+    """
+
+    def __init__(self, message: str, *, refit: float, stage1: float, terms: tuple[str, ...]):
+        super().__init__(message)
+        self.refit = refit
+        self.stage1 = stage1
+        self.terms = terms
