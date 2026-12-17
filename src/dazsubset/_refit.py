@@ -5,10 +5,11 @@ refitted here by statsmodels OLS on the raw columns of the common sample, holdou
 excluded (the bound `X`, `y` and `F`, built by `dazmodel`'s chains and the terms'
 lags), with HAC errors and ``maxlags = floor(4 (n/100)^(2/9))`` or the caller's
 value. Its RSS must equal the OLS fit of the same subset from the moments to a
-relative `RSS_TOL`, or `RefitError` names both. It is then exported by
-`dm.from_statsmodels` with the raw frame, whose parity check rebuilds every column
-from the levels, and `dazsubset` adds ``inputs.<series>.expected_sign``,
-``fit.score`` and ``provenance``.
+relative `RSS_TOL`, or `RefitError` names both. Its covariance is symmetrised,
+``(C + C')/2``, since statsmodels' HAC sandwich is symmetric only to rounding
+(D35, #29). It is then exported by `dm.from_statsmodels` with the raw frame, whose
+parity check rebuilds every column from the levels, and `dazsubset` adds
+``inputs.<series>.expected_sign``, ``fit.score`` and ``provenance``.
 
 The target is handed to statsmodels as the search binds it, not centred (D31):
 the model written is the fit of that column, which `from_statsmodels` checks
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import dazmodel as dm
+import numpy as np
 import pandas as pd
 
 from dazsubset import _criteria, _rules
@@ -131,8 +133,9 @@ class Finalist:
         """The refit: statsmodels' OLS results with HAC errors, on the common sample.
 
         The design matrix is ``const``, the fixed terms and the finalist's terms, named
-        as the search names them and indexed by the sample's periods. The same object
-        is returned on each call.
+        as the search names them and indexed by the sample's periods. Its
+        ``cov_params()`` is statsmodels' made symmetric, ``(C + C')/2``, the matrix
+        the file holds (design §10.1, D35). The same object is returned on each call.
         """
         return self._result
 
@@ -290,7 +293,25 @@ def _ols(y: pd.Series, F: pd.DataFrame, X: pd.DataFrame, maxlags: int) -> Any:
 
     exog = pd.concat([F, X], axis=1)
     exog.insert(0, "const", 1.0)  # not sm.add_constant, which skips a constant column
-    return OLS(y, exog).fit(cov_type="HAC", cov_kwds={"maxlags": maxlags})
+    result = OLS(y, exog).fit(cov_type="HAC", cov_kwds={"maxlags": maxlags})
+    _symmetrise(result)
+    return result
+
+
+def _symmetrise(result: Any) -> None:
+    """Replace the refit's covariance by ``(C + C')/2``, in place (design §10.1, D35).
+
+    statsmodels' HAC sandwich ``H^-1 S H^-1`` is symmetric only to rounding, which can
+    exceed `dazmodel`'s 1e-10 of ``sqrt(|Cii Cjj|)`` (dazmodel §5.3) when a coefficient
+    is nearly collinear with another (#29). The mean of the matrix and its transpose
+    is exactly symmetric, keeps the diagonal, so the standard errors, and moves each
+    entry by at most ``|Cij - Cji|/2``. statsmodels' ``cov_params()`` reads
+    ``cov_params_default`` of the results the wrapper holds, which its robust
+    covariances set; `dm.from_statsmodels` and `to_statsmodels` then see one matrix.
+    """
+    inner = result._results
+    cov = np.asarray(inner.cov_params_default, dtype=np.float64)
+    inner.cov_params_default = (cov + cov.T) / 2
 
 
 def _export(

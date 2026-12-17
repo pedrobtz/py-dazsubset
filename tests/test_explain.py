@@ -7,8 +7,7 @@ tried in the fixed order exclude, require, one_per_base, at_least, at_most; then
 counts use; then the kept list by `test_families.brute_families`, whose first
 member of each family is the finalist of that rank. Its numbers are statsmodels'
 OLS on the bound columns, and its score that fit's BIC plus 2 gamma log τ_k with τ_k
-counted by brute force. A search whose export dazmodel refuses for an asymmetric
-HAC covariance (issue #29) is not this test's subject, and is rejected.
+counted by brute force.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from __future__ import annotations
 import itertools
 import math
 
-import dazmodel as dm
 import numpy as np
 import pytest
 import rulebrute
@@ -140,11 +138,7 @@ def brute_verdicts(mom, given_rules, top, variants):
 )
 def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, variants):
     space, df = declaration(holdout=0), data(seed, n=36)
-    try:
-        res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
-    except dm.ValidationError as err:  # pragma: no cover - depends on the example
-        assume("not symmetric" not in str(err))  # issue #29: the export, not explain
-        raise
+    res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
     judged = brute_verdicts(res.moments, given_rules, top, variants)
     assume(judged is not None)
     verdicts, kept = judged
