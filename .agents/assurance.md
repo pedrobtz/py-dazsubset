@@ -25,7 +25,10 @@ portfolio's check can read the file).
   Stage 7, #12: the file, the search id, the fingerprint, the sidecar,
   the search result, `n` at save and the 64 MiB limit; Stage 8, #13: the
   examples, the guide's output and the reference).
-  Stage 9 (#14) checks that none is left.
+  Stage 9 (#14) checked that none is left, added the mutation workflow
+  and read its survivors (Mutation, below), read the coverage gaps of the
+  whole package, and added the limits they found (τ_k's 2^53, a family
+  key's 64 series a word). No `gap` row remains.
 
 ## Kinds
 
@@ -36,9 +39,10 @@ one in this section as a kind):
 
 - emits: the result's save writes a dazmodel file that dazmodel and
   other readers load, and its sidecar of the full kept list (design
-  §10.2, §10.3): `tests/test_file.py::test_the_file_loads_and_is_valid_under_dazmodels_schema`
-  and `::test_the_sidecar_holds_the_kept_list_and_its_hash_is_in_the_file`,
-  in both of the sidecar's formats.
+  §10.2, §10.3): tests/test_file.py, whose file test loads the file with
+  dazmodel and validates it under dazmodel's published JSON Schema, and
+  whose sidecar test reads the sidecar back, in both of its formats,
+  against the kept list and the SHA-256 the file records.
 
 ## Required checks
 
@@ -47,7 +51,7 @@ check. `(own)`: the workflow is this repository's, not a call to r-actions.
 
 | Check    | Status  | Where |
 | -------- | ------- | ----- |
-| mutation | gap #14 |       |
+| mutation | done    | mutation.yml (own): mutmut on `_moments.py`, `_fit.py`, `_rules.py` and `_criteria.py`, weekly, on dispatch and on a pull request labelled `mutation`; survivors read below (Mutation) |
 
 ## Boundaries
 
@@ -109,5 +113,43 @@ and just above it.
 | `dazmodel`'s covariance symmetry, 1e-10 of sqrt(\|Σii Σjj\|) (dazmodel §5.3; design §10.1, D35, #29) | statsmodels' HAC asymmetry of the refit: about 4e-15 (below) and 3e-10 (above, refused before the fix) | `tests/test_refit.py::test_issue_29_the_hac_covariance_is_written_symmetrised` (the file, through `dm.load`, equal to statsmodels' covariance on the columns built by hand, symmetrised by hand; diagonal and standard errors unchanged; each entry within \|C − Cᵀ\|/2), `::test_issue_29_a_search_whose_finalist_has_an_asymmetric_hac_covariance_is_saved` (`ds.search` and `save` on the frame that met it) |
 | `n` at `res.save` and `res.to_modelset`, 1 to 1,000 models (design §10.2, D34; dazmodel §7.3) | models: 0 and 1,001 refused, 1 written, 1,000 accepted (writing every finalist when there are fewer); True, 2.0 and `"2"` refused; the constant equal to `models.maxItems` of `dazmodel`'s schema | `tests/test_file.py::test_n_is_one_to_dazmodels_limit_of_models_a_file`, `::test_n_writes_the_first_finalists_and_all_when_there_are_fewer` (a file of 1,000 models would need 1,000 refits; `dazmodel` refuses 1,001 itself) |
 | the file's 64 MiB, `dazmodel`'s reader limit (design §10.2; dazmodel §7.3) | bytes: `dazmodel._container.MAX_BYTES` set to the file's size − 1 (refused, nothing written, the sidecar included), its size and its size + 1 (written) | `tests/test_file.py::test_a_file_above_dazmodels_size_limit_is_refused_before_anything_is_written` |
+| τ_k in `set.search.tau`, an exact integer below 2^53 and a float from there (design §10.3; dazmodel §7.1's canonical form refuses an integer of 2^53 or more) | τ_k counted: 2^53 − 1 written as that integer, 2^53 and 2^53 + 1 as floats; `dm.canonical` refusing the integer 2^53 | `tests/test_file.py::test_tau_is_an_exact_integer_below_2_53_and_a_float_from_there` (τ_k set on `RuleSet.count`, the file read back by `dm.load`; Stage 9, from the coverage gaps) |
+| a family's key, one 64-bit word per 64 series (`Families`, design §8.1) | series: 63 and 64 in one word, 65 the first of two, 128 and 129 likewise; the key unit is the series, not the term | `tests/test_families.py::test_two_family_keys_are_equal_exactly_when_their_sets_of_series_are` (keys equal exactly when Python's frozensets of the series are, 1 to 129 series of two terms), `::test_families_of_up_to_and_over_64_series_equal_a_brute_force_grouping` (63, 64 and 65 series, the whole shortlist against the brute-force grouping; Stage 9, from the coverage gaps) |
 | the refit's `maxlags`, an integer of at least 0 (design §10.1, D31) | lags: −1 refused, 0 and 1 accepted and recorded; True, 1.5, 2.0 and `"3"` refused; the default at n = 10, 52, 100, 101 and 1000 | `tests/test_refit.py::test_maxlags_is_an_integer_of_at_least_0`, `::test_maxlags_takes_the_callers_value_and_records_it`, `::test_the_default_maxlags_is_the_newey_west_rule` (against the rule's values by hand) |
 <!-- markdownlint-enable MD013 -->
+
+## Mutation
+
+mutmut 3.10 (`[tool.mutmut]` in `pyproject.toml`, `.github/workflows/mutation.yml`),
+first run 2026-12-17 (Stage 9, #14), on the 2,302 mutants of the four modules
+the roadmap names: the moments (`_moments.py`), the fits and their pivot test
+(`_fit.py`), the rules (`_rules.py`) and the criteria (`_criteria.py`), against
+the tests of `tests/test_moments.py`, `test_collinearity.py`, `test_rules.py`,
+`test_attrition.py`, `test_size.py`, `test_criteria.py` and `test_explain.py`.
+The first run left 227 survivors, and 56 mutants that no test reached:
+`first_structural`, whose oracle is `res.explain` (`tests/test_explain.py`,
+added to the run). Every survivor that marked a missing oracle got a test in
+Stage 9, seen failing against the mutant (the tests that say `Mutation testing
+(Stage 9)`): the whole message of each refusal, with its numbers (the fixed
+term's pivot and place, a rule's name and value, the positions allowed, the
+count of a signed series' terms, K and n); `RuleSet.admits` against the
+structural predicate on every model, the required terms absent included; a
+term nearly explained by the fixed terms, first or last in a model of two or
+three; a term whose own pivot equals tol; a correlation rounded above 1; a
+coefficient of exactly 0 against its expected sign; a signed series whose one
+term is required, or beside another series' required term, and one that
+`at_least` does not hold to one term; two and three required series in τ_k;
+the empty subset of a target the fixed terms nearly explain; a fit with one
+residual degree of freedom; rules given NumPy numbers and unsorted series; a
+custom rule of a dotted qualname. Rerun with them, the 2,302 mutants score
+2,189 killed (95.1%) and 113 survivors, every one equivalent:
+
+<!-- markdownlint-disable MD013 -->
+| Module | Killed | Equivalent | Why the rest is equivalent |
+| --- | --- | --- | --- |
+| `_moments.py` (the moments and their fits) | 538 of 561 | 23 | `to_numpy(dtype=None)` for float64 (the binding's columns are float64 whatever the frame's dtype: int64, Int64, Float64 and float32 checked); `columns[1, constant]` for row 0 (a constant column's rows are equal); `slice(None, f)` and `slice(f)` for `slice(0, f)`; the shapes of the zero `Linv`, `W` and `w` without fixed terms, and `gt = zeros((B, 1))` there (read only when there are fixed terms, or multiplied by zero-length arrays); `np.einsum` subscripts in capitals (the same labels); `zip`'s `strict` dropped or False (the lengths are equal); an empty batch cast with `astype(None)` (cast to intp again before the fit); the repeat test at width 1 (no pair) and `np.sort` without `axis=1` (the last axis is the default) |
+| `_fit.py` (the batched Cholesky and the pivot test) | 282 of 306 | 24 | `shape[+1]` and `shape[-2]` for `shape[-1]` (square matrices); `np.zeros` without `dtype` (float64 is the default); `np.einsum` in capitals; `flags.writeable = None` (False); `None` for `np.nan` in a float array (NaN either way); a refused row's placeholder root 2.0 for 1.0 (never read); `j - 1 < k` and `j + 1 <= k` (the extra step assigns an empty slice); `ols` forming `G_SS⁻¹` when not asked (no caller reads it then) |
+| `_rules.py` (the rules) | 1,205 of 1,263 | 58 | `admits`: `ok = ` for `ok &= ` on the first test (`ok` is all True before it), `np.sort` without `axis=1`, the repeat test at width 1; `verdict`: the correlation test at width 1 (no pair: the worst is 0, never above r), the pair loops over `range(n)`, `range(a + 1)` or `range(a - 1, n)` (the correlation matrix is symmetric with a zero diagonal: the same maximum), `replace` without `mask=None` (no batch has a mask before the filter), `ols` asked for `G_SS⁻¹` always (read only under `max_vif`); `count`: the memo's key; `_count`: a quota's cap at `hi + 2` (a count past `hi` fails either way), `bincount` without `minlength` (a series past the last with a searchable term adds nothing), `zip`'s `strict`, `c` past `v` (`math.comb(v, c)` is 0) or past `k - t` (those states are dropped at the end); `_partial_corr`: `dtype` dropped (G is float64), `np.where(has, d, 2.0)` (those rows and columns are set to 0 after), `errstate` dropped or reset (no division by 0: each root is at least √(tol n), or 1), the diagonal set to `None` or 1 (a model never holds a term twice, so it is never read); `ruleset`: `dtype` and `reshape` of `base`, `member_base` and `sign` (the same values), `searchable[required] = None` (False), `member` when there is no candidate (the binding refuses such a frame), `max_corr = ""` (read only under `max_abs_corr`, which sets it), `reachable = None` (an added axis, the same `any`); `_listed(None)` in `at_least` and `at_most`, and `_listed` returning any iterable as it is (`_Quota` materialises it); `first_structural`'s count of an empty model (`res.explain` refuses a model of no term) |
+| `_criteria.py` (the criteria) | 164 of 172 | 8 | `llf`'s `dtype` dropped (an RSS is float); the reference row's `idx` without `dtype=np.intp`, `ginv` dropped, None or True (not read), and its RSS taken when the fit is refused (it is NaN then) |
+<!-- markdownlint-enable MD013 -->
+
