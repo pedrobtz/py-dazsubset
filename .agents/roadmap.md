@@ -49,7 +49,7 @@ checks something the stage introduces and later stages build on.
 
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| 0 | [Package identity](#stage-0--package-identity) | quick | [#5](https://github.com/pedrobtz/py-dazsubset/issues/5) | | |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#5](https://github.com/pedrobtz/py-dazsubset/issues/5) | [#19](https://github.com/pedrobtz/py-dazsubset/pull/19) | 2026-12-17 |
 | 1 | [Candidates and the common sample](#stage-1--candidates-and-the-common-sample) | quick | [#6](https://github.com/pedrobtz/py-dazsubset/issues/6) | | |
 | 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#7](https://github.com/pedrobtz/py-dazsubset/issues/7) | | |
 | 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#8](https://github.com/pedrobtz/py-dazsubset/issues/8) | | |
