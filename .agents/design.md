@@ -263,7 +263,9 @@ Settled 2026-12-17 (Stage 2), where this section left the API open:
   27,000 draws of the chains test, the raw target failed 5 (|ȳ| / sd_y
   from 3,600 to 7,300) and the centred one none, its worst at 0.35 of
   the tolerance, which is unchanged.
-  The finalists' check (§10.1) is on RSS, which this leaves untouched.
+  The finalists' check (§10.1) is on RSS, which this leaves untouched,
+  and the refit itself hands statsmodels the raw target, not the centred
+  one (§10.1, "Settled", D31).
 
 ### 5.2 The sample
 
@@ -1211,6 +1213,67 @@ target's chain and the anchoring (dazmodel §10.1). `dazsubset` then sets
   `provenance.supersedes`; it changes the id and is not the equation the
   evidence is about.
 
+Settled 2026-12-17 (Stage 6), where this section left the API open:
+
+- **`ds.finalists(mom, df, ranking, *, rules=None, maxlags=None)`**
+  refits each entry of a ranking, in its order, and returns a tuple of
+  `ds.Finalist` ranked 1, 2, ...; `ranking.leaders()` gives the
+  finalists of §8.2. It takes the frame the moments were bound from,
+  since they hold the columns and not the levels `dm.from_statsmodels`
+  rebuilds them from (D16), and the search's rules, for the signs they
+  set over the declaration's. Reason: §12's lower-level pieces are
+  public for other front ends, and `ds.search` calls this one.
+- **The refit** is statsmodels' `OLS` of the bound target on `const`,
+  the fixed terms and the subset's terms, the required ones included,
+  each column named as the search names it and indexed by the sample's
+  periods, holdout excluded, with `cov_type="HAC"` and
+  `cov_kwds={"maxlags": L}` and statsmodels' other defaults (no
+  small-sample correction, the normal distribution), as `dazflow`'s
+  `ols` form fits. `maxlags` is an integer of at least 0, by default
+  `floor(4 (n/100)^(2/9))`; it is recorded by `dazmodel` in
+  `spec.uncertainty.covariance.maxlags` and `fit.params.cov_kwds`, and
+  in `Finalist.maxlags`.
+- **The target is not centred** (#23, decided here): statsmodels is
+  handed the target column as the search binds it. Reason: the model
+  written is the fit of that column, which `from_statsmodels` checks
+  against the frame through the target chain and `to_statsmodels()`
+  gives the reviewer; a fit on the centred target would need its
+  intercept moved afterwards, which no statsmodels results object
+  holds. Its coefficients then carry statsmodels' own accuracy, about
+  1e-10 on a coefficient's natural scale for a level target thousands
+  of standard deviations from zero (§5.1, "Precision"), within the rerun
+  contract's 1e-9 (§10.3); the RSS is second order in that error, so the
+  check below holds. Tests compare a refit with the fit from the moments
+  on its RSS only, and its coefficients with statsmodels fitted on the
+  same raw columns.
+- **The RSS check** passes when `|RSS_refit − RSS_1| ≤ 1e-8 RSS_1`, at
+  equality too, as the rules' thresholds (D29); RSS_1 is the OLS fit of
+  the subset from the moments (`Moments.fit`), whatever the fit step: a
+  custom fit changes the shortlist only (D21), and its RSS is not
+  OLS's. A failure is a `ds.RefitError` (a `RuntimeError`, since it is a
+  fault of the package, not of the data) with `refit`, `stage1` and
+  `terms`. A subset the moments refuse as collinear (§5.3), or with no
+  residual degree of freedom (K ≥ n), is a `ValueError`: neither has a
+  refit.
+- **The export** is `dm.from_statsmodels(res, name=, data=df,
+  target={"series", "chain"}, terms=)`, `terms` mapping `const` to
+  `{"type": "const"}` and each term's name to `Term.to_dazmodel()`.
+  Then `inputs.<series>.expected_sign` is written for each candidate
+  series in the model: the sign in force for its term (the
+  declaration's, with the `ds.sign` rules over it; 0 for none), and none
+  for a fixed series, which has no declared sign. `fit.score` is the
+  stage-1 score, whose criterion `set.search` records with the ranking.
+  `provenance` is `{"producer": "dazsubset <version>", "inference":
+  "post_selection_naive"}`, replacing the adapter's producer (the
+  versions of both packages go to `set.run`, §10.2).
+- **`ds.Finalist`** has `rank`, `idx`, `terms`, `k`, `score`, `family`,
+  `rss` (the stage-1 RSS) and `maxlags`; `to_statsmodels()` returns the
+  refit (the same results object each call), and
+  `to_dazmodel(name=None, *, provenance=None)` the model, named
+  `<target>-<rank>` after the target series by default (§10.2), with
+  more `provenance` keys when given (`search`, `data`); `producer` and
+  `inference` are refused there, since they are `dazsubset`'s.
+
 ### 10.2 The file
 
 One file per search, with `set.kind: "search"`, which `dazmodel` 0.1
@@ -1392,6 +1455,8 @@ Lower-level pieces are public for other front ends:
 ```python
 mom = ds.moments(space, df)                      # block moments and metadata
 top = ds.engine.naive()(mom, k=4, rules=rules, top=100)
+fin = ds.finalists(mom, df, top.leaders(), rules=rules)   # refits (§10.1)
+fin[0].to_dazmodel()                              # the rank-1 finalist as a model
 ```
 
 Scoring is `dazmodel`'s (dazmodel §8, §9):
@@ -1674,6 +1739,16 @@ Each decision has its date and, where it came from the review of
   `Families(top, variants)` and Stage 3's call argument then agree, and
   a margin by exact score lost the first of a tie group of models that
   span the same columns.
+- **D31 (2026-12-17, Stage 6), the finalists' refit:**
+  `ds.finalists(mom, df, ranking, rules=, maxlags=)` gives `ds.Finalist`s
+  with `to_statsmodels()` and `to_dazmodel()`; statsmodels fits the raw
+  target, not the centred one (#23); the RSS check is against the OLS
+  fit from the moments whatever the fit step, passes at equality and
+  fails with `ds.RefitError`; `expected_sign` is written for each
+  candidate series, `fit.score` holds the stage-1 score and `producer`
+  and `inference` are `dazsubset`'s (§10.1, "Settled"). The written model
+  must be the fit of the column `from_statsmodels` checks against the
+  frame, and a custom fit's RSS is not the model the file holds.
 
 ## 16. Roadmap
 
