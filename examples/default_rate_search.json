@@ -1,0 +1,1459 @@
+{
+  "schema": "dazmodel/1",
+  "models": [
+    {
+      "name": "default_rate-1",
+      "id": "sha256:5cdc9e8c44971ab9571584334d918116485e49686fff2b206aef434ad3947722",
+      "spec": {
+        "kind": "linear",
+        "target": {
+          "series": "default_rate",
+          "chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "op": "diff",
+              "lag": 1
+            }
+          ]
+        },
+        "terms": [
+          {
+            "name": "const",
+            "type": "const",
+            "estimate": 0.04726785180820309
+          },
+          {
+            "name": "growth(hpi, lag=4)[t-2]",
+            "type": "series",
+            "series": "hpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 2,
+            "estimate": -1.243729602297389
+          },
+          {
+            "name": "diff(policy_rate, lag=1)[t-2]",
+            "type": "series",
+            "series": "policy_rate",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 2,
+            "estimate": 0.06711858610885943
+          },
+          {
+            "name": "diff(unemployment, lag=1)[t]",
+            "type": "series",
+            "series": "unemployment",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "estimate": 0.26563758965358725
+          }
+        ],
+        "uncertainty": {
+          "covariance": {
+            "type": "HAC",
+            "maxlags": 4,
+            "matrix": [
+              [
+                3.929976107707724e-05,
+                -0.0003565606456735536,
+                -1.555630227152536e-05,
+                2.523001098848331e-05
+              ],
+              [
+                -0.0003565606456735536,
+                0.007453857918371444,
+                -0.0001294820414377245,
+                -0.00032007167733979564
+              ],
+              [
+                -1.555630227152536e-05,
+                -0.0001294820414377245,
+                0.00026709776211529567,
+                -1.1208168548693542e-05
+              ],
+              [
+                2.523001098848331e-05,
+                -0.00032007167733979564,
+                -1.1208168548693542e-05,
+                0.00035504446805014557
+              ]
+            ]
+          },
+          "residual_sd": 0.050642901836617155,
+          "df": 112.0,
+          "dist": "normal"
+        },
+        "time": {
+          "frequency": "Q",
+          "anchoring": {
+            "rule": "decay",
+            "decay": 0.5
+          },
+          "correction": "quadrature"
+        }
+      },
+      "state": {
+        "origin": "2025Q4",
+        "gap": -0.026165823406158528,
+        "anchor": {
+          "default_rate": [
+            0.009446
+          ],
+          "hpi": [
+            340.3,
+            345.5,
+            346.6,
+            345.9,
+            343.4,
+            340.7
+          ],
+          "policy_rate": [
+            4.07,
+            3.59,
+            3.75
+          ],
+          "unemployment": [
+            5.51
+          ]
+        }
+      },
+      "inputs": {
+        "hpi": {
+          "range": [
+            104.4,
+            346.6
+          ],
+          "expected_sign": -1
+        },
+        "policy_rate": {
+          "range": [
+            1.58,
+            5.14
+          ],
+          "expected_sign": 0
+        },
+        "unemployment": {
+          "range": [
+            3.18,
+            6.89
+          ],
+          "expected_sign": 1
+        }
+      },
+      "fit": {
+        "estimator": "statsmodels.OLS",
+        "library": "statsmodels 0.15.0",
+        "params": {
+          "cov_kwds": {
+            "adjust_df": false,
+            "maxlags": 4,
+            "use_correction": false,
+            "use_t": false
+          },
+          "cov_type": "HAC"
+        },
+        "sample": {
+          "start": "1997Q1",
+          "end": "2025Q4",
+          "n": 116
+        },
+        "aic": -358.92269168726557,
+        "bic": -347.9083309228401,
+        "llf": 183.46134584363278,
+        "r2": 0.765235957277534,
+        "r2_adj": 0.7589476347046109,
+        "scale": 0.002564703506433241,
+        "score": -339.5536566609217
+      },
+      "provenance": {
+        "producer": "dazsubset 0.1.0.dev0",
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "inference": "post_selection_naive"
+      },
+      "checks": [
+        {
+          "origin": "2025Q4",
+          "input": {
+            "hpi": [
+              340.7,
+              340.7,
+              340.7,
+              340.7
+            ],
+            "policy_rate": [
+              3.75,
+              3.75,
+              3.75,
+              3.75
+            ],
+            "unemployment": [
+              5.51,
+              5.51,
+              5.51,
+              5.51
+            ]
+          },
+          "mean": [
+            0.00937098288773362,
+            0.010043880872022137,
+            0.010726524007529633,
+            0.011445476697463148
+          ]
+        }
+      ]
+    },
+    {
+      "name": "default_rate-2",
+      "id": "sha256:b80d7cf06d2ac74b5676eb636917d5d003876f2afc0fb54fc4338776e9342305",
+      "spec": {
+        "kind": "linear",
+        "target": {
+          "series": "default_rate",
+          "chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "op": "diff",
+              "lag": 1
+            }
+          ]
+        },
+        "terms": [
+          {
+            "name": "const",
+            "type": "const",
+            "estimate": 0.04786715825051364
+          },
+          {
+            "name": "growth(hpi, lag=4)[t-2]",
+            "type": "series",
+            "series": "hpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 2,
+            "estimate": -1.2548742178947103
+          },
+          {
+            "name": "diff(mortgage_rate, lag=1)[t-3]",
+            "type": "series",
+            "series": "mortgage_rate",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 3,
+            "estimate": -0.027152976872206795
+          },
+          {
+            "name": "diff(policy_rate, lag=1)[t-2]",
+            "type": "series",
+            "series": "policy_rate",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 2,
+            "estimate": 0.06712459532369937
+          },
+          {
+            "name": "diff(unemployment, lag=1)[t]",
+            "type": "series",
+            "series": "unemployment",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "estimate": 0.26517904269789927
+          }
+        ],
+        "uncertainty": {
+          "covariance": {
+            "type": "HAC",
+            "maxlags": 4,
+            "matrix": [
+              [
+                3.757697146372017e-05,
+                -0.00033558595104236477,
+                1.0993203351468563e-05,
+                -1.8062180658522312e-05,
+                3.009130855200439e-05
+              ],
+              [
+                -0.00033558595104236477,
+                0.007363695319005199,
+                5.448268691454289e-05,
+                -0.00010756385327399141,
+                -0.00041317891807490564
+              ],
+              [
+                1.0993203351468563e-05,
+                5.448268691454289e-05,
+                0.00012669039366699274,
+                -2.5137680930963247e-05,
+                3.355584307598606e-05
+              ],
+              [
+                -1.8062180658522312e-05,
+                -0.00010756385327399141,
+                -2.5137680930963247e-05,
+                0.00023948255406979236,
+                -2.870861071801087e-05
+              ],
+              [
+                3.009130855200439e-05,
+                -0.00041317891807490564,
+                3.355584307598606e-05,
+                -2.870861071801087e-05,
+                0.0003490390674969083
+              ]
+            ]
+          },
+          "residual_sd": 0.04973997940545961,
+          "df": 111.0,
+          "dist": "normal"
+        },
+        "time": {
+          "frequency": "Q",
+          "anchoring": {
+            "rule": "decay",
+            "decay": 0.5
+          },
+          "correction": "quadrature"
+        }
+      },
+      "state": {
+        "origin": "2025Q4",
+        "gap": -0.011400364063624935,
+        "anchor": {
+          "default_rate": [
+            0.009446
+          ],
+          "hpi": [
+            340.3,
+            345.5,
+            346.6,
+            345.9,
+            343.4,
+            340.7
+          ],
+          "mortgage_rate": [
+            7.28,
+            7.53,
+            7.17,
+            6.86
+          ],
+          "policy_rate": [
+            4.07,
+            3.59,
+            3.75
+          ],
+          "unemployment": [
+            5.51
+          ]
+        }
+      },
+      "inputs": {
+        "hpi": {
+          "range": [
+            104.4,
+            346.6
+          ],
+          "expected_sign": -1
+        },
+        "mortgage_rate": {
+          "range": [
+            4.57,
+            7.87
+          ],
+          "expected_sign": 0
+        },
+        "policy_rate": {
+          "range": [
+            1.58,
+            5.14
+          ],
+          "expected_sign": 0
+        },
+        "unemployment": {
+          "range": [
+            3.18,
+            6.89
+          ],
+          "expected_sign": 1
+        }
+      },
+      "fit": {
+        "estimator": "statsmodels.OLS",
+        "library": "statsmodels 0.15.0",
+        "params": {
+          "cov_kwds": {
+            "adjust_df": false,
+            "maxlags": 4,
+            "use_correction": false,
+            "use_t": false
+          },
+          "cov_type": "HAC"
+        },
+        "sample": {
+          "start": "1997Q1",
+          "end": "2025Q4",
+          "n": 116
+        },
+        "aic": -362.13675019160905,
+        "bic": -348.3687992360772,
+        "llf": 186.06837509580453,
+        "r2": 0.7755546705841007,
+        "r2_adj": 0.7674665506051493,
+        "scale": 0.002474065551255546,
+        "score": -337.21254871504595
+      },
+      "provenance": {
+        "producer": "dazsubset 0.1.0.dev0",
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "inference": "post_selection_naive"
+      },
+      "checks": [
+        {
+          "origin": "2025Q4",
+          "input": {
+            "hpi": [
+              340.7,
+              340.7,
+              340.7,
+              340.7
+            ],
+            "mortgage_rate": [
+              6.86,
+              6.86,
+              6.86,
+              6.86
+            ],
+            "policy_rate": [
+              3.75,
+              3.75,
+              3.75,
+              3.75
+            ],
+            "unemployment": [
+              5.51,
+              5.51,
+              5.51,
+              5.51
+            ]
+          },
+          "mean": [
+            0.00938075250034369,
+            0.01019647059765376,
+            0.011008578343467508,
+            0.011765303022562732
+          ]
+        }
+      ]
+    },
+    {
+      "name": "default_rate-3",
+      "id": "sha256:996223b8bd102f6ac6110b957e829e99c722b5007a253bc2e2fc9010775b485d",
+      "spec": {
+        "kind": "linear",
+        "target": {
+          "series": "default_rate",
+          "chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "op": "diff",
+              "lag": 1
+            }
+          ]
+        },
+        "terms": [
+          {
+            "name": "const",
+            "type": "const",
+            "estimate": 0.030940370220427386
+          },
+          {
+            "name": "growth(cpi, lag=4)[t-4]",
+            "type": "series",
+            "series": "cpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 4,
+            "estimate": 0.755385756222122
+          },
+          {
+            "name": "growth(hpi, lag=4)[t-2]",
+            "type": "series",
+            "series": "hpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 2,
+            "estimate": -1.3112286885024917
+          },
+          {
+            "name": "diff(policy_rate, lag=1)[t-2]",
+            "type": "series",
+            "series": "policy_rate",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 2,
+            "estimate": 0.06980711843227358
+          },
+          {
+            "name": "diff(unemployment, lag=1)[t]",
+            "type": "series",
+            "series": "unemployment",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "estimate": 0.2684811558602271
+          }
+        ],
+        "uncertainty": {
+          "covariance": {
+            "type": "HAC",
+            "maxlags": 4,
+            "matrix": [
+              [
+                0.00010191515439100175,
+                -0.0028501856142769937,
+                -0.0001305229930101982,
+                -2.1800803856159756e-05,
+                2.161310812397022e-06
+              ],
+              [
+                -0.0028501856142769937,
+                0.12393571540357656,
+                -0.007438929327907169,
+                0.00044513377681545344,
+                0.0011674146500523887
+              ],
+              [
+                -0.0001305229930101982,
+                -0.007438929327907169,
+                0.006049558327352005,
+                -0.00016166945406235876,
+                -0.00040826073001287895
+              ],
+              [
+                -2.1800803856159756e-05,
+                0.00044513377681545344,
+                -0.00016166945406235876,
+                0.0002472245871883253,
+                -9.558133807953604e-06
+              ],
+              [
+                2.161310812397022e-06,
+                0.0011674146500523887,
+                -0.00040826073001287895,
+                -9.558133807953604e-06,
+                0.0003244532665600179
+              ]
+            ]
+          },
+          "residual_sd": 0.050075176678335005,
+          "df": 111.0,
+          "dist": "normal"
+        },
+        "time": {
+          "frequency": "Q",
+          "anchoring": {
+            "rule": "decay",
+            "decay": 0.5
+          },
+          "correction": "quadrature"
+        }
+      },
+      "state": {
+        "origin": "2025Q4",
+        "gap": -0.02150665735340508,
+        "anchor": {
+          "cpi": [
+            210.5,
+            211.2,
+            212.3,
+            213.0,
+            213.0,
+            213.9,
+            215.3,
+            214.6
+          ],
+          "default_rate": [
+            0.009446
+          ],
+          "hpi": [
+            340.3,
+            345.5,
+            346.6,
+            345.9,
+            343.4,
+            340.7
+          ],
+          "policy_rate": [
+            4.07,
+            3.59,
+            3.75
+          ],
+          "unemployment": [
+            5.51
+          ]
+        }
+      },
+      "inputs": {
+        "cpi": {
+          "range": [
+            100.6,
+            215.3
+          ],
+          "expected_sign": 0
+        },
+        "hpi": {
+          "range": [
+            104.4,
+            346.6
+          ],
+          "expected_sign": -1
+        },
+        "policy_rate": {
+          "range": [
+            1.58,
+            5.14
+          ],
+          "expected_sign": 0
+        },
+        "unemployment": {
+          "range": [
+            3.18,
+            6.89
+          ],
+          "expected_sign": 1
+        }
+      },
+      "fit": {
+        "estimator": "statsmodels.OLS",
+        "library": "statsmodels 0.15.0",
+        "params": {
+          "cov_kwds": {
+            "adjust_df": false,
+            "maxlags": 4,
+            "use_correction": false,
+            "use_t": false
+          },
+          "cov_type": "HAC"
+        },
+        "sample": {
+          "start": "1997Q1",
+          "end": "2025Q4",
+          "n": 116
+        },
+        "aic": -360.5785487582516,
+        "bic": -346.81059780271977,
+        "llf": 185.2892743791258,
+        "r2": 0.7725194075202884,
+        "r2_adj": 0.7643219086921906,
+        "scale": 0.0025075233193664658,
+        "score": -335.65434728168844
+      },
+      "provenance": {
+        "producer": "dazsubset 0.1.0.dev0",
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "inference": "post_selection_naive"
+      },
+      "checks": [
+        {
+          "origin": "2025Q4",
+          "input": {
+            "cpi": [
+              214.6,
+              214.6,
+              214.6,
+              214.6
+            ],
+            "hpi": [
+              340.7,
+              340.7,
+              340.7,
+              340.7
+            ],
+            "policy_rate": [
+              3.75,
+              3.75,
+              3.75,
+              3.75
+            ],
+            "unemployment": [
+              5.51,
+              5.51,
+              5.51,
+              5.51
+            ]
+          },
+          "mean": [
+            0.009306645265823312,
+            0.009933944957169196,
+            0.010567836669802697,
+            0.011172360676504197
+          ]
+        }
+      ]
+    },
+    {
+      "name": "default_rate-4",
+      "id": "sha256:bc47afc9290154b628e8375fb8737658c23a273403a0731857740c8a9bba79d9",
+      "spec": {
+        "kind": "linear",
+        "target": {
+          "series": "default_rate",
+          "chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "op": "diff",
+              "lag": 1
+            }
+          ]
+        },
+        "terms": [
+          {
+            "name": "const",
+            "type": "const",
+            "estimate": 0.0481563810569622
+          },
+          {
+            "name": "growth(hpi, lag=4)[t-2]",
+            "type": "series",
+            "series": "hpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 2,
+            "estimate": -1.2704226691435623
+          },
+          {
+            "name": "diff(swap_10y, lag=1)[t-2]",
+            "type": "series",
+            "series": "swap_10y",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 2,
+            "estimate": 0.04820628509808655
+          },
+          {
+            "name": "diff(unemployment, lag=1)[t]",
+            "type": "series",
+            "series": "unemployment",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "estimate": 0.2567835862734342
+          }
+        ],
+        "uncertainty": {
+          "covariance": {
+            "type": "HAC",
+            "maxlags": 4,
+            "matrix": [
+              [
+                3.928106744568412e-05,
+                -0.00035974044833477024,
+                8.69971180430636e-07,
+                2.8882994135689313e-05
+              ],
+              [
+                -0.00035974044833477024,
+                0.00802785592498163,
+                -0.0002853337432913904,
+                -0.00029577579139004277
+              ],
+              [
+                8.69971180430636e-07,
+                -0.0002853337432913904,
+                0.000155061264064577,
+                2.917242771709323e-05
+              ],
+              [
+                2.8882994135689313e-05,
+                -0.00029577579139004277,
+                2.917242771709323e-05,
+                0.0003455348652011472
+              ]
+            ]
+          },
+          "residual_sd": 0.05150679252912837,
+          "df": 112.0,
+          "dist": "normal"
+        },
+        "time": {
+          "frequency": "Q",
+          "anchoring": {
+            "rule": "decay",
+            "decay": 0.5
+          },
+          "correction": "quadrature"
+        }
+      },
+      "state": {
+        "origin": "2025Q4",
+        "gap": -0.02687573076140011,
+        "anchor": {
+          "default_rate": [
+            0.009446
+          ],
+          "hpi": [
+            340.3,
+            345.5,
+            346.6,
+            345.9,
+            343.4,
+            340.7
+          ],
+          "swap_10y": [
+            5.64,
+            5.26,
+            4.8
+          ],
+          "unemployment": [
+            5.51
+          ]
+        }
+      },
+      "inputs": {
+        "hpi": {
+          "range": [
+            104.4,
+            346.6
+          ],
+          "expected_sign": -1
+        },
+        "swap_10y": {
+          "range": [
+            2.65,
+            6.14
+          ],
+          "expected_sign": 0
+        },
+        "unemployment": {
+          "range": [
+            3.18,
+            6.89
+          ],
+          "expected_sign": 1
+        }
+      },
+      "fit": {
+        "estimator": "statsmodels.OLS",
+        "library": "statsmodels 0.15.0",
+        "params": {
+          "cov_kwds": {
+            "adjust_df": false,
+            "maxlags": 4,
+            "use_correction": false,
+            "use_t": false
+          },
+          "cov_type": "HAC"
+        },
+        "sample": {
+          "start": "1997Q1",
+          "end": "2025Q4",
+          "n": 116
+        },
+        "aic": -354.9985014023455,
+        "bic": -343.98414063792,
+        "llf": 181.49925070117274,
+        "r2": 0.7571582096469653,
+        "r2_adj": 0.7506535188339376,
+        "scale": 0.0026529496766386743,
+        "score": -335.62946637600174
+      },
+      "provenance": {
+        "producer": "dazsubset 0.1.0.dev0",
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "inference": "post_selection_naive"
+      },
+      "checks": [
+        {
+          "origin": "2025Q4",
+          "input": {
+            "hpi": [
+              340.7,
+              340.7,
+              340.7,
+              340.7
+            ],
+            "swap_10y": [
+              4.8,
+              4.8,
+              4.8,
+              4.8
+            ],
+            "unemployment": [
+              5.51,
+              5.51,
+              5.51,
+              5.51
+            ]
+          },
+          "mean": [
+            0.009503777479277864,
+            0.009870685213026057,
+            0.01055522783536295,
+            0.011277192233105809
+          ]
+        }
+      ]
+    },
+    {
+      "name": "default_rate-5",
+      "id": "sha256:54217c4ba5bde3f6ccbd7435aed99f79f8cce4f072d349b49fdceac7164074f1",
+      "spec": {
+        "kind": "linear",
+        "target": {
+          "series": "default_rate",
+          "chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "op": "diff",
+              "lag": 1
+            }
+          ]
+        },
+        "terms": [
+          {
+            "name": "const",
+            "type": "const",
+            "estimate": 0.04771199178286644
+          },
+          {
+            "name": "growth(hpi, lag=4)[t-2]",
+            "type": "series",
+            "series": "hpi",
+            "chain": [
+              {
+                "op": "growth",
+                "lag": 4
+              }
+            ],
+            "lag": 2,
+            "estimate": -1.2517501697291824
+          },
+          {
+            "name": "diff(policy_rate, lag=1)[t-2]",
+            "type": "series",
+            "series": "policy_rate",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 2,
+            "estimate": 0.06735235573941534
+          },
+          {
+            "name": "diff(swap_10y, lag=1)[t-3]",
+            "type": "series",
+            "series": "swap_10y",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "lag": 3,
+            "estimate": -0.02086654102368061
+          },
+          {
+            "name": "diff(unemployment, lag=1)[t]",
+            "type": "series",
+            "series": "unemployment",
+            "chain": [
+              {
+                "op": "diff",
+                "lag": 1
+              }
+            ],
+            "estimate": 0.2660667860869923
+          }
+        ],
+        "uncertainty": {
+          "covariance": {
+            "type": "HAC",
+            "maxlags": 4,
+            "matrix": [
+              [
+                3.753897951980371e-05,
+                -0.00033703691917455817,
+                -1.8839439769071216e-05,
+                1.0953486358440234e-05,
+                2.9418956415713827e-05
+              ],
+              [
+                -0.00033703691917455817,
+                0.007257802402189824,
+                -9.837307702836104e-05,
+                -3.4545747382348284e-06,
+                -0.00039366352967786585
+              ],
+              [
+                -1.8839439769071216e-05,
+                -9.837307702836104e-05,
+                0.00025101517609923523,
+                -1.2395027653885437e-05,
+                -2.892934931391189e-05
+              ],
+              [
+                1.0953486358440234e-05,
+                -3.4545747382348284e-06,
+                -1.2395027653885437e-05,
+                0.0001187803694759906,
+                4.346489301757233e-05
+              ],
+              [
+                2.9418956415713827e-05,
+                -0.00039366352967786585,
+                -2.892934931391189e-05,
+                4.346489301757233e-05,
+                0.00035387683938016383
+              ]
+            ]
+          },
+          "residual_sd": 0.05017844265685569,
+          "df": 111.0,
+          "dist": "normal"
+        },
+        "time": {
+          "frequency": "Q",
+          "anchoring": {
+            "rule": "decay",
+            "decay": 0.5
+          },
+          "correction": "quadrature"
+        }
+      },
+      "state": {
+        "origin": "2025Q4",
+        "gap": -0.014176748696436273,
+        "anchor": {
+          "default_rate": [
+            0.009446
+          ],
+          "hpi": [
+            340.3,
+            345.5,
+            346.6,
+            345.9,
+            343.4,
+            340.7
+          ],
+          "policy_rate": [
+            4.07,
+            3.59,
+            3.75
+          ],
+          "swap_10y": [
+            5.48,
+            5.64,
+            5.26,
+            4.8
+          ],
+          "unemployment": [
+            5.51
+          ]
+        }
+      },
+      "inputs": {
+        "hpi": {
+          "range": [
+            104.4,
+            346.6
+          ],
+          "expected_sign": -1
+        },
+        "policy_rate": {
+          "range": [
+            1.58,
+            5.14
+          ],
+          "expected_sign": 0
+        },
+        "swap_10y": {
+          "range": [
+            2.65,
+            6.14
+          ],
+          "expected_sign": 0
+        },
+        "unemployment": {
+          "range": [
+            3.18,
+            6.89
+          ],
+          "expected_sign": 1
+        }
+      },
+      "fit": {
+        "estimator": "statsmodels.OLS",
+        "library": "statsmodels 0.15.0",
+        "params": {
+          "cov_kwds": {
+            "adjust_df": false,
+            "maxlags": 4,
+            "use_correction": false,
+            "use_t": false
+          },
+          "cov_type": "HAC"
+        },
+        "sample": {
+          "start": "1997Q1",
+          "end": "2025Q4",
+          "n": 116
+        },
+        "aic": -360.1006066021739,
+        "bic": -346.3326556466421,
+        "llf": 185.05030330108696,
+        "r2": 0.7715802105234676,
+        "r2_adj": 0.7633488667585475,
+        "scale": 0.002517876107467355,
+        "score": -335.17640512561087
+      },
+      "provenance": {
+        "producer": "dazsubset 0.1.0.dev0",
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "inference": "post_selection_naive"
+      },
+      "checks": [
+        {
+          "origin": "2025Q4",
+          "input": {
+            "hpi": [
+              340.7,
+              340.7,
+              340.7,
+              340.7
+            ],
+            "policy_rate": [
+              3.75,
+              3.75,
+              3.75,
+              3.75
+            ],
+            "swap_10y": [
+              4.8,
+              4.8,
+              4.8,
+              4.8
+            ],
+            "unemployment": [
+              5.51,
+              5.51,
+              5.51,
+              5.51
+            ]
+          },
+          "mean": [
+            0.009397893542922689,
+            0.01018801238152027,
+            0.011006543986176119,
+            0.011759012161540199
+          ]
+        }
+      ]
+    }
+  ],
+  "set": {
+    "kind": "search",
+    "entries": {
+      "sha256:54217c4ba5bde3f6ccbd7435aed99f79f8cce4f072d349b49fdceac7164074f1": {
+        "rank": 5,
+        "tie_group": 5
+      },
+      "sha256:5cdc9e8c44971ab9571584334d918116485e49686fff2b206aef434ad3947722": {
+        "rank": 1,
+        "tie_group": 1
+      },
+      "sha256:996223b8bd102f6ac6110b957e829e99c722b5007a253bc2e2fc9010775b485d": {
+        "rank": 3,
+        "tie_group": 3
+      },
+      "sha256:b80d7cf06d2ac74b5676eb636917d5d003876f2afc0fb54fc4338776e9342305": {
+        "rank": 2,
+        "tie_group": 2
+      },
+      "sha256:bc47afc9290154b628e8375fb8737658c23a273403a0731857740c8a9bba79d9": {
+        "rank": 4,
+        "tie_group": 4
+      }
+    },
+    "search": {
+      "counts": {
+        "1": {
+          "admitted": 0,
+          "collinear": 0,
+          "kept": 0,
+          "rejected": {
+            "max_abs_corr": 0,
+            "signs": 0
+          },
+          "scored": 0
+        },
+        "2": {
+          "admitted": 100,
+          "collinear": 0,
+          "kept": 6,
+          "rejected": {
+            "max_abs_corr": 0,
+            "signs": 34
+          },
+          "scored": 66
+        },
+        "3": {
+          "admitted": 4250,
+          "collinear": 0,
+          "kept": 27,
+          "rejected": {
+            "max_abs_corr": 150,
+            "signs": 1563
+          },
+          "scored": 2537
+        },
+        "4": {
+          "admitted": 70000,
+          "collinear": 0,
+          "kept": 48,
+          "rejected": {
+            "max_abs_corr": 5400,
+            "signs": 29493
+          },
+          "scored": 35107
+        }
+      },
+      "finalists": 27,
+      "id": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+      "inputs": {
+        "candidates": {
+          "chains": {
+            "*": [
+              [
+                {
+                  "lag": 1,
+                  "op": "diff"
+                }
+              ],
+              [
+                {
+                  "lag": 4,
+                  "op": "growth"
+                }
+              ]
+            ],
+            "rates": [
+              [
+                {
+                  "lag": 1,
+                  "op": "diff"
+                }
+              ]
+            ]
+          },
+          "fixed": [],
+          "holdout": 0,
+          "lags": {
+            "*": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          "signs": {
+            "hpi": -1,
+            "unemployment": 1
+          },
+          "tags": {
+            "rates": [
+              "policy_rate",
+              "swap_10y"
+            ]
+          },
+          "target": "default_rate",
+          "target_chain": [
+            {
+              "op": "logit"
+            },
+            {
+              "lag": 1,
+              "op": "diff"
+            }
+          ]
+        },
+        "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
+        "format": "dazsubset.search/1",
+        "k": [
+          1,
+          4
+        ],
+        "maxlags": 4,
+        "null": null,
+        "ranking": {
+          "top": 50,
+          "variants": 3
+        },
+        "rules": [
+          {
+            "name": "unemployment",
+            "rule": "require"
+          },
+          {
+            "rule": "one_per_base"
+          },
+          {
+            "rule": "at_least",
+            "tag": "rates",
+            "value": 1
+          },
+          {
+            "given": "fixed",
+            "rule": "max_abs_corr",
+            "value": 0.8
+          }
+        ],
+        "sample": {
+          "end": "2025Q4",
+          "frequency": "Q",
+          "holdout": 0,
+          "holdout_end": null,
+          "holdout_start": null,
+          "n": 116,
+          "start": "1997Q1"
+        },
+        "seed": 1,
+        "steps": [
+          {
+            "name": "Combinations",
+            "params": {},
+            "step": "enumerate"
+          },
+          {
+            "name": "Rules",
+            "params": {},
+            "step": "filter"
+          },
+          {
+            "name": "OLS",
+            "params": {},
+            "step": "fit"
+          },
+          {
+            "name": "EBIC",
+            "params": {
+              "gamma": 0.5
+            },
+            "step": "score"
+          },
+          {
+            "name": "Families",
+            "params": {
+              "top": null,
+              "variants": null
+            },
+            "step": "keep"
+          }
+        ],
+        "tol": 1e-08
+      },
+      "n": 116,
+      "replayable": true,
+      "results": {
+        "format": "jsonl",
+        "rows": 81,
+        "sha256": "0dcfb3f9ccb0b933363f1a40b2743cc19b8e8c42e78f14afd22b83e8f5c74e56"
+      },
+      "tau": {
+        "1": 0,
+        "2": 100,
+        "3": 4250,
+        "4": 70000
+      }
+    },
+    "full_results": "default_rate_search.results.jsonl",
+    "run": {
+      "batch": 500000,
+      "engine": "naive",
+      "evaluated": 74350,
+      "platform": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
+      "seconds": 0.1342989709955873,
+      "started": "2026-12-17T17:01:30+00:00",
+      "threads": 1,
+      "versions": {
+        "dazmodel": "0.1.0",
+        "dazsubset": "0.1.0.dev0",
+        "numpy": "2.5.5",
+        "pandas": "3.1.2",
+        "pyarrow": "26.0.1",
+        "python": "3.14.2",
+        "statsmodels": "0.15.0"
+      }
+    }
+  }
+}
