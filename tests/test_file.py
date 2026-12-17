@@ -18,7 +18,6 @@ import importlib.resources
 import io
 import json
 import math
-import sys
 
 import dazmodel as dm
 import jsonschema
@@ -27,7 +26,7 @@ import pytest
 from test_search import run
 
 import dazsubset as ds
-from dazsubset import _search
+from dazsubset import _audit, _search
 
 
 def plain(x):
@@ -57,8 +56,9 @@ def saved(directory, *, n=3, **kw):
 def fmt(request, monkeypatch):
     """The sidecar's format: pyarrow installed, or hidden from the import."""
     if request.param == "jsonl":
-        monkeypatch.setitem(sys.modules, "pyarrow", None)
-        monkeypatch.setitem(sys.modules, "pyarrow.parquet", None)
+        # The package's one seam for "is pyarrow installed". Hiding the module in
+        # sys.modules would also break pandas, which has loaded pyarrow already (#32).
+        monkeypatch.setattr(_audit, "_parquet", lambda: None)
     return request.param
 
 
