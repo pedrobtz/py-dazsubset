@@ -378,7 +378,8 @@ the final order comes from one rescoring routine in Python, with ties
 within a relative 1e-10 broken by lexicographic index. Two engines may
 differ only when the N-th and (N+1)-th scores are within that
 tolerance, and the tests allow for it. The naive engine is the
-reference the compiled one is tested against.
+reference the compiled one is tested against. Stage 3 settled the tie
+rule and the rescoring (§6.3, "Settled").
 
 | Engine | Implementation | Enumeration | Cost per subset | Target, k = 5, one core | Role |
 | --- | --- | --- | --- | --- | --- |
@@ -464,7 +465,8 @@ import numpy as np
 import dazsubset as ds
 
 def tag_penalty(batch, ctx):                      # a function
-    return ds.steps.EBIC()(batch, ctx) + 2.0 * ctx.space.n_tags(batch.idx)
+    n_tags = sum(mask[batch.idx].any(axis=1) for mask in ctx.tags.values())
+    return ds.steps.EBIC()(batch, ctx) + 2.0 * n_tags
 
 class Ridge(ds.steps.Fit):                        # a subclass
     def __init__(self, lam):
@@ -505,6 +507,74 @@ Rules for steps:
   custom `fit` or `score` changes which models are shortlisted, not how
   they are estimated or written (D21).
 
+Settled 2026-12-17 (Stage 3), where this section left the API open:
+
+- **Where the names live.** `ds.engine.naive`, `ds.engine.NaiveEngine`
+  and `ds.engine.Ranking`; the base classes, the defaults, `Batch` and
+  `Context` in `ds.steps`; `ds.Fitted` at the top. Reason: a step's
+  author imports one module for the protocol.
+- **The engine.** `ds.engine.naive(enumerate=, filter=, fit=, score=,
+  keep=, batch=500_000)` gives a `NaiveEngine`, called as
+  `engine(mom, k, top=50, seed=0, allow_large=False)`: `k` a size or a
+  pair (lo, hi), both included, sizes from 1; it returns a `Ranking`
+  (`idx`, `terms`, `k`, `score`, `rss` on the caller's scale, `counts`
+  per size; `by_size(k)`, `take(positions)`). `rules=` (§12) arrives
+  with the rules (Stage 4). `top` is a call argument, as §12 has it, and
+  reaches the keep step as `ctx.top`. The batch size is the engine's,
+  never a step parameter: it does not change the result, and it goes to
+  the unhashed `set.run` (§10.2). Reason: the search id must not change
+  with the batch size (§10.3).
+- **The context** is one frozen `Context` per size: `moments` (and
+  through it `G`, `c`, `s`, `n`, `p`, `tol`, `blocks`, `terms`, `names`),
+  `k`, `sizes`, `top`, `batch`, `rng` (one generator seeded with `seed`,
+  serving the sizes in order) and the metadata as read-only arrays over
+  the terms: `series`, `base` (the series' position, by name), `lag`,
+  `chain` (text form), `sign`, and `tags`, a read-only mapping of tag to
+  a boolean mask.
+- **The batch** is a frozen `Batch`: the engine makes a new one after
+  each step, narrowed to the rows still in play, each array read-only;
+  `mask` is the filter's verdict on the rows enumerated. Rows are
+  sorted ascending by the engine, and a row out of range, of the wrong
+  width or holding a term twice is an error naming the step.
+- **Refusal by the fit.** A row of `Fitted.rss` that is NaN refuses the
+  subset, as `OLS` does for a collinear one (§5.3); no later step sees
+  it. `beta` and `rss` are on the standardised scale of the moments;
+  `OLS` gives no `ginv`, which the ranking does not read.
+- **A keep step is a `ds.steps.Keep`,** never a plain function: it is
+  called as `(batch, ctx)` and returns nothing, and the engine then reads
+  `kept()`, the index arrays it holds (its top N plus a margin), and
+  calls `shortlist(ranking, ctx)` on the rescored list. The engine works
+  on a deep copy made at the start of each search. Reason: a function
+  has nowhere the engine can read back what it accumulated. The other
+  four steps take a plain function.
+- **The rescoring** is one routine: the kept subsets of each size,
+  distinct and in lexicographic order, are fitted and scored again by
+  the engine's own fit and score steps and sorted by score. A tie group
+  starts at its best score a and holds every later b with
+  `b − a ≤ 1e-10 |a|`; inside it subsets go by size, then by
+  lexicographic index. Reason: anchoring at the best score makes the
+  groups a function of the scores, not of a chain of near ties, and the
+  order of the rows rescored cannot depend on how they were batched.
+- **The Stage 3 defaults.** `Combinations(one_per_base=False)` (§6.4),
+  `Rules()` (no rules until Stage 4: it admits every subset), `OLS()`,
+  `RSS()`, a provisional score comparable within one size only, and
+  `TopN()`, the best `ctx.top` of each size, holding 2 × `ctx.top` by
+  score and then lexicographic index while it runs. Stage 5 replaces the
+  last two with the criteria and `Families` of the table above.
+- **Records.** `engine.to_dict()` is `{"steps": [...], "replayable":
+  bool}`, the five steps in order. A step of one of the package's own
+  classes (not a subclass) is `{"step", "name", "params"}`, `name` its
+  class in `ds.steps`; any other is `{"step", "custom":
+  "module:qualname", "sha256"}` plus `params` from its `to_dict()` when
+  it has one, the hash over `inspect.getsource` of the function or of
+  the step's class, None where there is no source. The base classes'
+  `to_dict()` is the instance's public attributes.
+- **The compiled engine in 0.1.** `engine="compiled"` is a `ValueError`
+  saying it is 0.3's; given a custom step (a custom engine step, or a
+  rule's `ds.custom` from Stage 4), the error names it by
+  `module:qualname`. The private `dazsubset._engine.resolve` holds this
+  for `ds.search` (Stage 7).
+
 ### 6.4 The size of the search
 
 The space grows as the number of variants per series to the power k.
@@ -523,6 +593,23 @@ k = 3, 4 and 5 (computed 2026-12-17).
 - **Guidance:** declare few variants. Each chain or lag per series
   multiplies the space by its count to the power k; a lag window per
   series (§7.1) is the cheapest cut.
+
+Settled 2026-12-17 (Stage 3):
+
+- **Who counts.** The engine asks its enumerate step for
+  `count(ctx)` for each size before the first batch, and refuses when
+  the sum is above 1e9 and `allow_large` is False, naming the count. A
+  custom enumeration without `count` is not counted, so not refused.
+  `Combinations` counts from the series' sizes alone: C(p, k), or under
+  `one_per_base` the k-th elementary symmetric sum of the sizes, as
+  exact integers. The limit is inclusive: exactly 1e9 subsets run.
+- **`one_per_base`** is a parameter of `ds.steps.Combinations` until
+  the rule exists (Stage 4), which then sets it.
+- **Base-first order.** `Combinations` goes by the number of series r,
+  then each way of spreading k terms over r series, then each set of r
+  series in name order, then the combinations of their terms; with
+  `one_per_base`, r = k only. Each family's indices are built in NumPy
+  by mixed radix, in batches of exactly `batch` rows but the last.
 
 ## 7. Candidates and rules
 
@@ -1356,6 +1443,14 @@ Each decision has its date and, where it came from the review of
   An empty operand backed by NaN reproduces it on every platform; the
   tests back every empty operand so, and fail a call that sums over an
   axis of length 0 (§5.3).
+- **D27 (2026-12-17, Stage 3), the engine's protocol:** a keep step is a
+  `ds.steps.Keep` that hands back `kept()` and picks its `shortlist`
+  from the rescored list; one rescoring routine refits and rescores the
+  kept subsets in lexicographic order; a tie is `b − a ≤ 1e-10 |a|` from
+  the group's best score, then size and lexicographic index; the batch
+  size is the engine's and is not recorded with the steps (§6.3, §6.4,
+  "Settled"). A function cannot hand back what it kept, and an order
+  that depended on the batching would break the search id (§10.3).
 
 ## 16. Roadmap
 
