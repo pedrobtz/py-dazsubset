@@ -20,6 +20,7 @@ from dazsubset._rules import (
     rule_from_dict,
     sign,
 )
+from dazsubset._search import Explanation, SearchResult, search
 from dazsubset._space import BoundCandidates, Sample, Term
 from dazsubset._steps import Fitted, bic, ebic
 
@@ -33,12 +34,14 @@ __all__ = [
     "BoundCandidates",
     "Candidates",
     "CandidatesError",
+    "Explanation",
     "Finalist",
     "Fitted",
     "Moments",
     "RefitError",
     "RuleError",
     "Sample",
+    "SearchResult",
     "SubsetFit",
     "Term",
     "Trend",
@@ -58,6 +61,7 @@ __all__ = [
     "require",
     "rule_from_dict",
     "rules",
+    "search",
     "sign",
     "steps",
     "trend",

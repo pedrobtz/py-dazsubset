@@ -1,0 +1,346 @@
+"""The audit trail (design §10.3, D34): the data fingerprint and the search id.
+
+Oracles:
+
+- `hashlib.sha256` of `dm.canonical` of the documents design §10.3 and D34
+  describe, written out in the test: the frame's periods and columns by hand, and
+  the search's inputs with the step records spelled as literals;
+- golden values on a frame of exactly representable numbers, computed once, so
+  that a platform, a dependency or a refactor that moves a hash is seen;
+- another Python process, started with another hash seed, for the same id;
+- the same search run with other batch sizes, whose `set.run` differs while the
+  search id and the set id do not;
+- each input changed in turn, for an id that moves with each.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import dazmodel as dm
+import numpy as np
+import pandas as pd
+import pytest
+from test_search import data, declaration, run
+
+import dazsubset as ds
+
+TESTS = Path(__file__).parent
+
+# On `golden_frame()`, with `golden_space()`, k = 1 to 2 and top = 2 (D34).
+GOLDEN_FINGERPRINT = (
+    "dazsubset.frame/1:da33bc9edda6aecf9c607a1f09f225bc0c3edfe2070a8d10dea07425a2604e9d"
+)
+GOLDEN_ID = "sha256:6c095332dea5398ff56b45af48cd5890977f2b104678d5d8cae33a492f3e57ec"
+
+STEPS = [
+    {"step": "enumerate", "name": "Combinations", "params": {}},
+    {"step": "filter", "name": "Rules", "params": {}},
+    {"step": "fit", "name": "OLS", "params": {}},
+    {"step": "score", "name": "EBIC", "params": {"gamma": 0.5}},
+    {"step": "keep", "name": "Families", "params": {"top": None, "variants": None}},
+]
+
+
+def golden_frame():
+    """Three series of 24 quarters, each value k/1024 from a small congruential generator."""
+    index = pd.period_range("2001Q1", periods=24, freq="Q")
+    x = 7
+    columns = {}
+    for name in ("y", "a", "b"):
+        values = []
+        for _ in range(24):
+            x = (x * 75 + 74) % 65537
+            values.append((x % 960 + 32) / 1024)
+        columns[name] = values
+    return pd.DataFrame(columns, index=index)
+
+
+def golden_space():
+    return ds.Candidates("y", chains={"*": [""]}, lags={"*": range(2)}, holdout=2)
+
+
+def sha256(obj):
+    return hashlib.sha256(dm.canonical(obj)).hexdigest()
+
+
+def by_hand(df, names):
+    """The fingerprint of design §10.3, from the frame's periods and columns."""
+    columns = {
+        name: [None if math.isnan(v) else float(v) for v in df[name].astype(float)]
+        for name in names
+    }
+    doc = {
+        "format": "dazsubset.frame/1",
+        "periods": [str(p) for p in df.index],
+        "columns": columns,
+    }
+    return "dazsubset.frame/1:" + sha256(doc)
+
+
+# --- the fingerprint ---------------------------------------------------------------------
+
+
+def test_the_fingerprint_is_the_hash_of_the_periods_and_the_columns_read():
+    space, df = declaration(fixed=True), data(31, fixed=True, lead={"a": 3}, trail={"c": 2})
+    res = ds.search(space, df, 1, rules=[ds.one_per_base()], top=1)
+    assert res.fingerprint == by_hand(df, ["a", "b", "c", "d", "y"])
+    assert res.inputs["data"] == res.fingerprint
+
+
+def test_the_fingerprint_does_not_depend_on_the_column_order_or_the_dtype():
+    df = golden_frame()
+    space = golden_space()
+    a = ds.search(space, df, 1, top=1)
+    b = ds.search(space, df[["b", "y", "a"]].astype("float32").astype("float64"), 1, top=1)
+    assert a.fingerprint == b.fingerprint == GOLDEN_FINGERPRINT
+    ints = df.copy()
+    ints["a"] = (ints["a"] * 1024).round()
+    ints["a"] = ints["a"].astype("int64")
+    c = ds.search(space, ints, 1, top=1)
+    assert c.fingerprint == by_hand(ints, ["a", "b", "y"]) != a.fingerprint
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "one value",
+        "one value missing",
+        "the periods",
+    ],
+)
+def test_the_fingerprint_moves_with_a_value_or_the_periods(change):
+    df = golden_frame()
+    other = df.copy()
+    if change == "one value":
+        other.iloc[5, 1] = np.nextafter(other.iloc[5, 1], 1.0)
+    elif change == "one value missing":
+        other.iloc[0, 1] = np.nan
+    else:
+        other.index = pd.period_range("1991Q1", periods=24, freq="Q")
+    a = ds.search(golden_space(), df, 1, top=1)
+    b = ds.search(golden_space(), other, 1, top=1)
+    assert b.fingerprint == by_hand(other, ["a", "b", "y"])
+    assert a.fingerprint != b.fingerprint
+
+
+# --- the search id -----------------------------------------------------------------------
+
+
+def test_the_search_id_is_the_hash_of_the_inputs_the_file_holds(tmp_path):
+    rules = [ds.one_per_base(), ds.require("b"), ds.max_vif(40.0)]
+    space, df = declaration(fixed=True, signs={"a": -1}), data(32, fixed=True)
+    res = ds.search(space, df, (1, 3), rules=rules, top=4, variants=2, seed=9, maxlags=2)
+    doc = {
+        "format": "dazsubset.search/1",
+        "data": by_hand(df, ["a", "b", "c", "d", "y"]),
+        "candidates": space.to_dict(),
+        "rules": [r.to_dict() for r in rules],
+        "steps": STEPS,
+        "k": [1, 3],
+        "ranking": {"top": 4, "variants": 2},
+        "sample": res.sample.to_dict(),
+        "tol": 1e-8,
+        "seed": 9,
+        "maxlags": 2,
+        "null": None,
+    }
+    assert dict(res.inputs) == json.loads(json.dumps(doc))
+    assert res.id == "sha256:" + sha256(doc)
+    res.save(tmp_path / "search.json")
+    search = json.loads((tmp_path / "search.json").read_text(encoding="utf-8"))["set"]["search"]
+    assert search["id"] == res.id == "sha256:" + sha256(search["inputs"])
+
+
+def test_the_search_id_and_the_fingerprint_are_the_golden_values():
+    res = ds.search(golden_space(), golden_frame(), (1, 2), top=2)
+    assert res.fingerprint == GOLDEN_FINGERPRINT
+    assert res.inputs["sample"] == {
+        "frequency": "Q",
+        "start": "2001Q2",
+        "end": "2006Q2",
+        "n": 21,
+        "holdout": 2,
+        "holdout_start": "2006Q3",
+        "holdout_end": "2006Q4",
+    }
+    assert res.id == GOLDEN_ID
+
+
+SCRIPT = """
+import sys
+sys.path.insert(0, {tests!r})
+from test_audit import golden_frame, golden_space
+import dazsubset as ds
+res = ds.search(golden_space(), golden_frame(), (1, 2), top=2)
+print(res.id)
+print(res.fingerprint)
+"""
+
+
+def test_the_search_id_is_the_same_in_another_process():
+    env = {**os.environ, "PYTHONHASHSEED": "12345"}
+    out = subprocess.run(
+        [sys.executable, "-c", SCRIPT.format(tests=str(TESTS))],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=True,
+        timeout=120,
+    )
+    assert out.stdout.split() == [GOLDEN_ID, GOLDEN_FINGERPRINT]
+    here = ds.search(golden_space(), golden_frame(), (1, 2), top=2)
+    assert [here.id, here.fingerprint] == [GOLDEN_ID, GOLDEN_FINGERPRINT]
+
+
+@pytest.mark.parametrize("batch", [1, 7])
+def test_the_batch_size_reaches_set_run_but_neither_id(batch):
+    _, _, a = run(33, (1, 2), top=3)
+    _, _, b = run(33, (1, 2), top=3, engine=ds.engine.naive(batch=batch))
+    assert a.id == b.id
+    assert a.run["batch"] == 500_000 and b.run["batch"] == batch
+    ma, mb = a.to_modelset(), b.to_modelset()
+    assert dict(ma.set["run"]) != dict(mb.set["run"])
+    assert ma.id == mb.id  # set.run is not hashed (design §10.2)
+    assert [m.id for m in ma] == [m.id for m in mb]
+
+
+def test_set_run_holds_the_versions_the_engine_and_the_timing():
+    _, _, res = run(33, 1, top=1)
+    r = res.run
+    assert set(r) == {
+        "versions",
+        "engine",
+        "batch",
+        "threads",
+        "started",
+        "seconds",
+        "evaluated",
+        "platform",
+    }
+    assert set(r["versions"]) == {
+        "dazsubset",
+        "dazmodel",
+        "numpy",
+        "pandas",
+        "statsmodels",
+        "pyarrow",
+        "python",
+    }
+    assert r["versions"]["dazsubset"] == ds.__version__
+    assert r["versions"]["dazmodel"] == dm.__version__
+    assert r["versions"]["numpy"] == np.__version__
+    assert r["engine"] == "naive"
+    assert r["threads"] == 1
+    assert r["evaluated"] == sum(res.ranking.counts.values())
+    assert r["seconds"] >= 0
+    assert r["started"].endswith("+00:00")
+
+
+def _vary(change):
+    kw = {"k": (1, 2), "rules": [ds.one_per_base()], "top": 3, "variants": 2, "seed": 0}
+    space = declaration()
+    df = data(34)
+    if change == "data":
+        df = df.copy()
+        df.iloc[3, 0] += 1e-3
+    elif change == "declaration":
+        space = declaration(holdout=5)
+    elif change == "rules":
+        kw["rules"] = [ds.one_per_base(), ds.max_vif(50)]
+    elif change == "steps":
+        kw["rank"] = ds.ebic(gamma=1.0)
+    elif change == "k":
+        kw["k"] = (1, 3)
+    elif change == "top":
+        kw["top"] = 4
+    elif change == "variants":
+        kw["variants"] = 3
+    elif change == "seed":
+        kw["seed"] = 1
+    elif change == "maxlags":
+        kw["maxlags"] = 0
+    k = kw.pop("k")
+    return ds.search(space, df, k, **kw).id
+
+
+def test_each_input_moves_the_search_id():
+    changes = ["data", "declaration", "rules", "steps", "k", "top", "variants", "seed", "maxlags"]
+    ids = [_vary(None), *(_vary(c) for c in changes)]
+    assert len(set(ids)) == len(ids)
+
+
+def test_what_does_not_change_the_inputs_does_not_move_the_id():
+    space, df = declaration(), data(34)
+    rules = [ds.one_per_base()]
+    ids = {
+        ds.search(space, df, (1, 2), rules=rules, top=3).id,
+        ds.search(space, df, (1, 2), rules=rules, top=3, rank="ebic").id,
+        ds.search(space, df, (1, 2), rules=rules, top=3, engine=ds.engine.naive()).id,
+        ds.search(space, df, (1, 2), rules=rules, top=3, progress=lambda d, t: None).id,
+        ds.search(
+            space,
+            df,
+            (1, 2),
+            rules=rules,
+            top=3,
+            maxlags=ds.search(space, df, 1, rules=rules)[0].maxlags,
+        ).id,
+    }
+    assert len(ids) == 1
+
+
+# --- replayable --------------------------------------------------------------------------
+
+
+def house(batch, ctx):
+    return np.ones(len(batch.idx), dtype=bool)
+
+
+def halved(batch, ctx):
+    fitted = ds.steps.OLS()(batch, ctx)
+    return ds.Fitted(beta=fitted.beta, rss=fitted.rss / 2, ginv=fitted.ginv)
+
+
+@pytest.mark.parametrize(
+    ("kw", "replayable"),
+    [
+        ({}, True),
+        ({"engine": ds.engine.naive(score=ds.bic(), batch=3)}, True),
+        ({"engine": ds.engine.naive(fit=halved)}, False),
+        ({"rules": [ds.one_per_base(), ds.custom(house)]}, False),
+    ],
+)
+def test_a_custom_step_or_rule_marks_the_search_not_replayable(tmp_path, kw, replayable):
+    _, _, res = run(35, 1, top=1, **kw)
+    assert res.replayable is replayable
+    res.save(tmp_path / "s.json")
+    assert dm.load(tmp_path / "s.json").set["search"]["replayable"] is replayable
+
+
+def test_a_custom_step_is_recorded_by_name_and_source_in_the_inputs():
+    _, _, res = run(35, 1, top=1, engine=ds.engine.naive(fit=halved))
+    (fit,) = [s for s in res.inputs["steps"] if s["step"] == "fit"]
+    assert fit["custom"] == "test_audit:halved"
+    assert len(fit["sha256"]) == 64
+
+
+class Weighted(ds.steps.Score):
+    """A custom score whose record is not JSON data."""
+
+    def __call__(self, batch, ctx):
+        return np.asarray(batch.rss)
+
+    def to_dict(self):
+        return {"weight": float("nan")}
+
+
+def test_a_record_that_is_not_json_data_is_refused_before_the_search():
+    with pytest.raises(ValueError, match=r"not JSON data.*to_dict"):
+        run(35, 1, engine=ds.engine.naive(score=Weighted()))
