@@ -54,7 +54,9 @@ dazmodel = { git = "https://github.com/pedrobtz/py-dazmodel", rev = "81661261b97
 
 [dependency-groups]
 # The oracles of later stages (jsonschema for the file, design §10.2) are dev
-# dependencies, never runtime ones.
+# dependencies, never runtime ones. pyarrow is optional at run time (the sidecar
+# is Parquet when it is installed, JSON Lines otherwise, design §10.3); the dev
+# group installs it so both formats are tested.
 dev = [
     "pytest>=8.3",
     "pytest-randomly>=3.15",
@@ -63,6 +65,7 @@ dev = [
     "ruff>=0.8",
     "hypothesis>=6.100",
     "jsonschema>=4.21",
+    "pyarrow>=22",
     "twine>=6.1",
 ]
 
