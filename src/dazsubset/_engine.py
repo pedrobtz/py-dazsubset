@@ -22,7 +22,8 @@ from typing import Any
 
 import numpy as np
 
-from dazsubset import _rules
+from dazsubset import _criteria, _rules
+from dazsubset._criteria import Reference
 from dazsubset._fit import readonly
 from dazsubset._moments import Moments
 from dazsubset._records import qualified, source_hash
@@ -43,6 +44,7 @@ __all__ = [
     "Attrition",
     "NaiveEngine",
     "Ranking",
+    "Reference",
     "check_size",
     "naive",
     "resolve",
@@ -128,6 +130,20 @@ class Ranking:
         search (design §6.4); None where the enumerate step cannot count.
     attrition : Mapping of int to Attrition
         For each size, what became of its subsets (design §10.3).
+    aic, bic : numpy.ndarray
+        Each subset's AIC and BIC from the rescoring's RSS, as statsmodels computes
+        them (design §8.1), whatever the score step.
+    family : numpy.ndarray of int or None
+        Each subset's family, as the 1-based rank of the family's best member
+        (`ds.steps.Families`, design §8.1); None from a keep step without families.
+    n : int
+        The rows of the sample the subsets were scored on.
+    tau : Mapping of int to int
+        For each size k, τ_k: the subsets of k searched terms the structural rules
+        admit (design §8.1), EBIC's class size, recorded in the file with gamma and n.
+    reference : tuple of Reference
+        The reference rows (design §8.1), unranked: the constant and fixed terms,
+        then, when the rules require terms, the fixed and required terms.
     """
 
     idx: tuple[tuple[int, ...], ...]
@@ -137,6 +153,12 @@ class Ranking:
     rss: np.ndarray
     counts: Mapping[int, int | None]
     attrition: Mapping[int, Attrition] = field(default_factory=lambda: MappingProxyType({}))
+    aic: np.ndarray = field(default_factory=lambda: readonly(np.empty(0)))
+    bic: np.ndarray = field(default_factory=lambda: readonly(np.empty(0)))
+    family: np.ndarray | None = None
+    n: int = 0
+    tau: Mapping[int, int] = field(default_factory=lambda: MappingProxyType({}))
+    reference: tuple[Reference, ...] = ()
 
     def __len__(self) -> int:
         return len(self.idx)
@@ -144,19 +166,28 @@ class Ranking:
     def take(self, positions: Iterable[int]) -> Ranking:
         """The entries at these positions, in the order given."""
         pos = [int(i) for i in positions]
-        return Ranking(
+        return replace(
+            self,
             idx=tuple(self.idx[i] for i in pos),
             terms=tuple(self.terms[i] for i in pos),
             k=readonly(self.k[pos].copy()),
             score=readonly(self.score[pos].copy()),
             rss=readonly(self.rss[pos].copy()),
-            counts=self.counts,
-            attrition=self.attrition,
+            aic=readonly(self.aic[pos].copy()),
+            bic=readonly(self.bic[pos].copy()),
+            family=None if self.family is None else readonly(self.family[pos].copy()),
         )
 
     def by_size(self, k: int) -> Ranking:
         """The list for one size, in rank order."""
         return self.take(np.flatnonzero(self.k == k))
+
+    def leaders(self) -> Ranking:
+        """The best member of each family, in rank order: the finalists (design §8.1)."""
+        if self.family is None:
+            raise ValueError("this ranking has no families: its keep step is not ds.steps.Families")
+        _, first = np.unique(self.family, return_index=True)
+        return self.take(np.sort(first))
 
     def __repr__(self) -> str:
         sizes = sorted(set(self.k.tolist()))
@@ -269,7 +300,7 @@ def naive(
     ----------
     enumerate, filter, fit, score, keep
         The steps; each one not given is its default (`ds.steps.Combinations`,
-        `Rules`, `OLS`, `RSS`, `TopN`), so ``naive()`` is the reference engine. A
+        `Rules`, `OLS`, `EBIC`, `Families`), so ``naive()`` is the reference engine. A
         step is a callable with its step's signature, or an instance of a subclass
         of its base class; a keep step is always a `ds.steps.Keep`.
     batch : int, default 500,000
@@ -279,7 +310,8 @@ def naive(
     Returns
     -------
     NaiveEngine
-        Called as ``engine(moments, k, top=50, seed=0, allow_large=False)``.
+        Called as ``engine(moments, k, rules=None, top=50, variants=3, seed=0,
+        allow_large=False)``.
     """
     steps = {
         "enumerate": _check_step("enumerate", enumerate),
@@ -338,6 +370,7 @@ class NaiveEngine:
         *,
         rules: Any = None,
         top: int = 50,
+        variants: int = 3,
         seed: int = 0,
         allow_large: bool = False,
     ) -> Ranking:
@@ -354,7 +387,10 @@ class NaiveEngine:
             The rules of design §7.2 (`ds.require`, `ds.one_per_base`, ...). The
             declaration's signs hold whether or not rules are given.
         top : int, default 50
-            The subsets of each size `TopN` keeps (``ctx.top``).
+            ``ctx.top``: the families kept overall by `ds.steps.Families` (design
+            §8.1), or the subsets of each size by `ds.steps.TopN`.
+        variants : int, default 3
+            ``ctx.variants``: the members `ds.steps.Families` keeps of each family.
         seed : int, default 0
             Seeds ``ctx.rng``.
         allow_large : bool, default False
@@ -376,6 +412,7 @@ class NaiveEngine:
             )
         sizes = _sizes(k)
         top = _integer(top, "top is", 1)
+        variants = _integer(variants, "variants is", 1)
         seed = _integer(seed, "seed is", 0)
         if not isinstance(allow_large, bool):
             raise TypeError(f"allow_large is True or False, not {allow_large!r}")
@@ -388,6 +425,7 @@ class NaiveEngine:
             k=sizes[0],
             sizes=sizes,
             top=top,
+            variants=variants,
             rng=np.random.default_rng(seed),
             batch=self._batch,
             rules=ruleset,
@@ -409,6 +447,12 @@ class NaiveEngine:
                 _search(steps, Batch(idx=idx, k=idx.shape[1]), ctx, tallies[ctx.k])
 
         ranking = rescore(steps, contexts, MappingProxyType(counts))
+        ranking = replace(
+            ranking,
+            n=moments.n,
+            tau=MappingProxyType({ctx.k: ruleset.count(ctx.k) for ctx in contexts}),
+            reference=_criteria.reference(moments, ruleset),
+        )
         out = steps["keep"].shortlist(ranking, base)
         if not isinstance(out, Ranking):
             raise TypeError(
@@ -654,16 +698,27 @@ def rescore(
         rss_all.append(batch.rss)
     score = np.concatenate(score_all) if score_all else np.empty(0)
     rss = np.concatenate(rss_all) if rss_all else np.empty(0)
+    width = np.array([len(i) for i in idx_all], dtype=np.intp)
     ranked = order(score, k_all, idx_all)
     names = contexts[0].names if contexts else ()
     scale = float(contexts[0].moments.scale[-1]) ** 2 if contexts else 1.0
+    rss = rss[ranked] * scale
+    if contexts:
+        n, f = contexts[0].n, contexts[0].moments.f
+        K = width[ranked] + 1 + f
+        with np.errstate(divide="ignore", invalid="ignore"):
+            aic, bic = _criteria.aic(rss, n, K), _criteria.bic(rss, n, K)
+    else:
+        aic = bic = np.empty(0)
     return Ranking(
         idx=tuple(idx_all[i] for i in ranked),
         terms=tuple(tuple(names[j] for j in idx_all[i]) for i in ranked),
         k=readonly(np.array([k_all[i] for i in ranked], dtype=np.intp)),
         score=readonly(score[ranked]),
-        rss=readonly(rss[ranked] * scale),
+        rss=readonly(rss),
         counts=counts,
+        aic=readonly(np.asarray(aic, dtype=float)),
+        bic=readonly(np.asarray(bic, dtype=float)),
     )
 
 

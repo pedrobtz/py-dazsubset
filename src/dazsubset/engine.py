@@ -8,11 +8,12 @@
   ``set.search.steps`` and whether the search replays (design §6.3).
 - `Ranking` is the rescored, ranked shortlist, with its `Attrition` per size: the
   subsets the structural rules admitted, those each rule rejected, the collinear
-  ones, those scored and those kept (design §10.3).
+  ones, those scored and those kept (design §10.3); each subset's AIC and BIC and
+  family; n and τ_k (design §8.1); and the `Reference` rows, unranked.
 
 The compiled engine is 0.3's (design §6.2).
 """
 
-from dazsubset._engine import Attrition, NaiveEngine, Ranking, naive
+from dazsubset._engine import Attrition, NaiveEngine, Ranking, Reference, naive
 
-__all__ = ["Attrition", "NaiveEngine", "Ranking", "naive"]
+__all__ = ["Attrition", "NaiveEngine", "Ranking", "Reference", "naive"]

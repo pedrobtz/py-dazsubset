@@ -5,8 +5,10 @@ Oracles: every subset of a generated space fitted from its rows by
 subsets' lexicographic order (`brute.subsets`) for exact ties; a generator seeded as
 the engine is, for the draws a step makes from `ctx.rng`.
 
-Stage 3's score is the provisional RSS (Stage 5 brings the criteria), so a ranking is
-compared size by size. Two subsets whose brute-force RSS agree to within the
+The brute-force comparisons run the engine with Stage 3's score and keep steps, `RSS`
+and `TopN` (`stage3`), so a ranking is compared size by size; the criteria and the
+families are compared with brute force in `tests/test_criteria.py` and
+`tests/test_families.py`. Two subsets whose brute-force RSS agree to within the
 precision of a fit from moments (design §5.1, "Precision") may come in either order,
 so position i of the engine's list is checked to hold a subset whose brute-force RSS
 is the i-th smallest of its size, and to have that RSS to 1e-10.
@@ -27,6 +29,11 @@ import dazsubset as ds
 from dazsubset import _engine
 
 RTOL = 1e-10
+
+
+def stage3(**steps):
+    """The naive engine scoring by RSS and keeping the best `top` of each size."""
+    return ds.engine.naive(**({"score": ds.steps.RSS(), "keep": ds.steps.TopN()} | steps))
 
 
 # --- the brute-force ranking -------------------------------------------------------------
@@ -85,7 +92,7 @@ def test_the_ranked_list_equals_brute_force_over_every_subset(
     X, y, F = brute.generate(seed, n=n, p=p, f=f, collinear=collinear)
     mom = ds.moments(space_of(f), frame_of(X, y, F))
     sizes = range(lo, min(lo + span, 4) + 1)
-    ranking = ds.engine.naive()(mom, k=(sizes[0], sizes[-1]), top=top)
+    ranking = stage3()(mom, k=(sizes[0], sizes[-1]), top=top)
     assert_ranking_is_brute(ranking, brute_lists(X, y, F, sizes, top), X, y, F)
     assert ranking.terms == tuple(tuple(mom.terms[j].name for j in s) for s in ranking.idx)
     if collinear and 3 in sizes:
@@ -120,14 +127,14 @@ def test_the_ranked_list_equals_brute_force_with_several_terms_per_series(
         return not one_per_base or len({series[j] for j in subset}) == len(subset)
 
     rules = [ds.one_per_base()] if one_per_base else []
-    ranking = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=top)
+    ranking = stage3()(mom, k=(1, 3), rules=rules, top=top)
     assert_ranking_is_brute(ranking, brute_lists(X, y, F, range(1, 4), top, admit), X, y, F)
 
 
 def test_the_list_is_ordered_by_score_then_size_and_index():
     X, y, F = brute.generate(3, n=30, p=6)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
-    ranking = ds.engine.naive()(mom, k=(1, 3), top=5)
+    ranking = stage3()(mom, k=(1, 3), top=5)
     keys = list(zip(ranking.score, ranking.k, ranking.idx, strict=True))
     assert keys == sorted(keys)
     assert [len(ranking.by_size(k)) for k in (1, 2, 3)] == [5, 5, 5]
@@ -146,7 +153,7 @@ def random_subsets(ctx):
 def test_the_same_seed_gives_the_same_list_and_ctx_rng_is_seeded_from_it():
     X, y, F = brute.generate(11, n=30, p=8)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
-    engine = ds.engine.naive(enumerate=random_subsets)
+    engine = stage3(enumerate=random_subsets)
     first = engine(mom, k=(2, 3), top=10, seed=5)
     again = engine(mom, k=(2, 3), top=10, seed=5)
     other = engine(mom, k=(2, 3), top=10, seed=6)
@@ -185,7 +192,7 @@ def flat(batch, ctx):
 def test_exact_ties_come_out_in_lexicographic_order(batch):
     X, y, F = brute.generate(4, n=30, p=7)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
-    ranking = ds.engine.naive(score=flat, batch=batch)(mom, k=(1, 3), top=6)
+    ranking = stage3(score=flat, batch=batch)(mom, k=(1, 3), top=6)
     expected = []
     for k in (1, 2, 3):
         expected += list(brute.subsets(7, [k]))[:6]
@@ -258,6 +265,25 @@ def test_a_tie_group_is_anchored_at_its_best_score():
     values = [1.0 + 1.2e-10, 1.0 + 0.6e-10, 1.0]
     ranking = ds.engine.naive(score=scores_of(values))(mom, k=1, top=3)
     assert ranking.idx == ((1,), (2,), (0,))
+
+
+@pytest.mark.parametrize("keep", ["TopN", "Families"])
+@pytest.mark.parametrize("batch", [1, 500_000])
+def test_a_tie_group_wider_than_the_margin_keeps_its_first_subset(keep, batch):
+    # Found by the full profile in Stage 5 (#10): models that span the same columns,
+    # such as {c[t], c[t-1]} and {c[t], diff(c)[t]}, tie but for rounding, and a keep
+    # step that held its margin by the exact score dropped the lexicographically
+    # first. Here five one-term models of one series score within rounding, the
+    # first worst, the margin is 2 and the list keeps 1: the tie puts term 0 first.
+    from test_rules import frame_space
+
+    mom = frame_space(1)
+    values = np.full(mom.p, 5.0)
+    values[:4] = [1.0 + 4e-13, 1.0, 1.0 + 1e-13, 1.0 + 2e-13]
+    step = ds.steps.TopN() if keep == "TopN" else ds.steps.Families()
+    engine = ds.engine.naive(score=scores_of(values), keep=step, batch=batch)
+    ranking = engine(mom, k=1, top=1, variants=1)
+    assert ranking.idx == ((0,),)
 
 
 # --- refusals ----------------------------------------------------------------------------
