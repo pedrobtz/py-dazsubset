@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=, batch=)` puts
+  the naive engine together from five replaceable steps (design §6.1,
+  §6.3); `engine(mom, k, top=50, seed=0)` searches every subset of the
+  sizes `k` and returns a `ds.engine.Ranking`, the same list brute force
+  gives, whatever the batch size. The kept subsets are rescored in one
+  routine; scores within a relative 1e-10 of the best of their group go
+  by size, then lexicographic index. A step is a plain function or a
+  subclass of `ds.steps.Enumerate`, `Filter`, `Fit`, `Score` or `Keep`
+  (a keep step is always a subclass); steps read a frozen
+  `ds.steps.Context` (the moments, the terms' metadata as arrays, a
+  seeded `ctx.rng`) and a frozen `ds.steps.Batch`, and a fit returns
+  `ds.Fitted`. The defaults: `Combinations` (base first, optionally one
+  term per series), `Rules` (no rules yet), `OLS` (with the pivot test),
+  `RSS` (a provisional score, by size) and `TopN`.
+- The engine counts the subsets before it starts and refuses more than
+  1e9 without `allow_large=True`, naming the count (design §6.4).
+- `engine.to_dict()` records each step: the package's own by name and
+  parameters, any other by `module:qualname`, the SHA-256 of its source
+  and its `to_dict()`, marking the search `"replayable": false`.
 - `ds.moments(space, df, tol=1e-8)` binds a declaration and gives
   `ds.Moments` (design §5.1): the standardised rows, one block per
   period, the moments of any block or union of blocks (`block`,

@@ -48,9 +48,12 @@ apply and are not imported.
 
 ## Current state
 
-Stage 2 (#7, 2026-12-17): `ds.moments` and the fits from moments
+Stage 3 (#8, 2026-12-17): the naive engine from its five steps
+(`ds.engine.naive`, `ds.steps`, `ds.Fitted`), the size refusal, the
+rescoring with its tie rule and the step records; no rules, criteria or
+search yet. Stage 2 (#7) gave `ds.moments` and the fits from moments
 (`Moments`, `SubsetFit`, `BatchFit`), with the pivot test and fold
-statistics (`restrict`); no engine or search yet. Stage 1 (#6) gave the
+statistics (`restrict`). Stage 1 (#6) gave the
 `Candidates` declaration, its binding to a frame (`BoundCandidates`:
 terms, columns and one common sample, `sample_cost()`) and the refusals
 of design §5.2 and §7.1. Stage 0 (#5) gave the package, its CI and the
@@ -115,6 +118,16 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   pivot / n), triangular `forward`, `backward` and `inverse`, and `ols`,
   the standardised-scale batch fit an engine calls (no `numpy.linalg` on
   a subset's matrix); `SubsetFit` and `BatchFit`, the results.
+- `_steps.py` (public as `ds.steps`): `Context`, `Batch`, `Fitted`; the
+  base classes `Step`, `Enumerate` (with `count(ctx)`), `Filter`, `Fit`,
+  `Score`, `Keep` (with `kept()` and `shortlist(ranking, ctx)`); the
+  defaults `Combinations` (base first, mixed radix in NumPy),
+  `Rules`, `OLS`, `RSS`, `TopN`; `count_subsets`.
+- `_engine.py` (public as `ds.engine`): `naive(...)` and `NaiveEngine`
+  (counts, refuses above `LIMIT`, runs each batch through the steps, then
+  `rescore` and `order`, the one tie rule); `Ranking`; `record` for
+  `set.search.steps`; `resolve(engine, custom=)`, the 0.1 refusal of
+  `"compiled"`, for `ds.search` (Stage 7).
 - `_errors.py`: `CandidatesError(series=, period=)`.
 
 ## Invariants that are easy to break
@@ -173,7 +186,9 @@ returning `Fit` records (`params` as constant, fixed terms, subset;
 `tests/test_brute.py` holds it to statsmodels. `tests/spaces.py` binds
 `generate`'s arrays as a declaration (`frame_of`, `space_of`,
 `generated`) and gives `kappa`, the condition number of the terms'
-correlation matrix.
+correlation matrix. The engine's tests compare rankings size by size
+with `brute.fit_all` sorted by RSS: position i holds a subset whose
+brute-force RSS is the i-th smallest, so near ties may swap.
 
 Comparisons with statsmodels follow design §5.1 ("Precision", D25):
 1e-10 on spaces with κ ≤ 1e4 (`hypothesis.assume`), 10 κ ε above, and a

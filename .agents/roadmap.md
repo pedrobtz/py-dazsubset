@@ -52,7 +52,7 @@ checks something the stage introduces and later stages build on.
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#5](https://github.com/pedrobtz/py-dazsubset/issues/5) | [#19](https://github.com/pedrobtz/py-dazsubset/pull/19) | 2026-12-17 |
 | 1 | [Candidates and the common sample](#stage-1--candidates-and-the-common-sample) | quick | [#6](https://github.com/pedrobtz/py-dazsubset/issues/6) | [#20](https://github.com/pedrobtz/py-dazsubset/pull/20) | 2026-12-17 |
 | 2 | [Moments, fits and collinearity](#stage-2--moments-fits-and-collinearity) | full | [#7](https://github.com/pedrobtz/py-dazsubset/issues/7) | [#21](https://github.com/pedrobtz/py-dazsubset/pull/21) | 2026-12-17 |
-| 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#8](https://github.com/pedrobtz/py-dazsubset/issues/8) | | |
+| 3 | [Naive engine and custom steps](#stage-3--naive-engine-and-custom-steps) | quick | [#8](https://github.com/pedrobtz/py-dazsubset/issues/8) | [#22](https://github.com/pedrobtz/py-dazsubset/pull/22) | 2026-12-17 |
 | 4 | [Rules and attrition](#stage-4--rules-and-attrition) | quick | [#9](https://github.com/pedrobtz/py-dazsubset/issues/9) | | |
 | 5 | [Criteria and families](#stage-5--criteria-and-families) | quick | [#10](https://github.com/pedrobtz/py-dazsubset/issues/10) | | |
 | 6 | [Finalists' refit](#stage-6--finalists-refit) | quick | [#11](https://github.com/pedrobtz/py-dazsubset/issues/11) | | |
