@@ -722,6 +722,53 @@ class RuleSet:
         return codes
 
 
+_STRUCTURAL_ORDER = (Exclude, Require, OnePerBase, AtLeast, AtMost)
+
+
+def first_structural(rules: RuleSet, row: Sequence[int]) -> tuple[Rule, str] | None:
+    """The first structural rule that rejects a model, and why; None when they admit it.
+
+    `row` holds the model's terms, required ones included, as positions. The rules
+    are tried in a fixed order, not the order given, as the data rules are (design
+    §7.2, D29): `exclude`, `require`, `one_per_base`, `at_least`, `at_most`, each
+    kind in the order given. `res.explain` names the rule (design §10.3).
+    """
+    terms = rules._moments.terms
+    held = sorted({int(j) for j in row})
+    series = [terms[j].series for j in held]
+    for cls in _STRUCTURAL_ORDER:
+        for r in rules.rules:
+            if type(r) is not cls:
+                continue
+            if isinstance(r, Exclude):
+                hit = [terms[j].name for j in held if r.name in (terms[j].series, terms[j].name)]
+                if hit:
+                    return (
+                        r,
+                        f"it holds {hit[0]}, which exclude({r.name!r}) keeps out of every model",
+                    )
+            elif isinstance(r, Require):
+                if not any(r.name in (terms[j].series, terms[j].name) for j in held):
+                    what = "a term of" if r.name in {t.series for t in terms} else "the term"
+                    return r, f"it lacks {what} {r.name}, which require({r.name!r}) asks for"
+            elif isinstance(r, OnePerBase):
+                twice = next((s for s in series if series.count(s) > 1), None)
+                if twice is not None:
+                    return r, f"it holds two terms of {twice!r}, and one_per_base() allows one"
+            else:
+                bound = next(q for q in rules._quotas if q.rule is r)
+                n = int(bound.member[held].sum()) if held else 0
+                over = isinstance(r, AtMost)
+                if (n > r.value) if over else (n < r.value):
+                    what = f"tag={r.tag!r}" if r.tag is not None else f"of={list(r.of or ())!r}"
+                    side = "more" if over else "fewer"
+                    return r, (
+                        f"it holds {n} terms {r.rule}({r.value}, {what}) counts, {side} than "
+                        f"{r.value}"
+                    )
+    return None
+
+
 def _rules(rules: Any) -> tuple[Rule, ...]:
     if rules is None:
         return ()
