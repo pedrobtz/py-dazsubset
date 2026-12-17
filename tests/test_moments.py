@@ -391,6 +391,58 @@ def test_a_fold_takes_its_blocks_as_positions_a_mask_a_range_or_a_slice():
     np.testing.assert_array_equal(want.restrict([0, 1, 2, 3, 4]).blocks, np.arange(5))
 
 
+# --- empty operands -----------------------------------------------------------------------
+
+
+def nan_backed(einsum):
+    """`einsum` as it would compute if every empty operand's buffer held NaN.
+
+    An empty array has a buffer of uninitialised memory. NumPy 2.5's einsum can read
+    an element of an operand along a contracted axis of length 0 (design D26), so
+    what it returns depends on that memory: on Windows it held a NaN and the
+    intercepts of fits with no fixed term came out NaN, now and then. Each empty
+    operand is replaced by a view of NaN with its own shape and strides.
+    """
+
+    def backed(spec, *operands, **kwargs):
+        ops = []
+        for a in operands:
+            if isinstance(a, np.ndarray) and a.size == 0:
+                extent = sum(
+                    (d - 1) * abs(s) for d, s in zip(a.shape, a.strides, strict=True) if d > 1
+                )
+                pool = np.full(extent // a.itemsize + 1, np.nan)
+                a = np.lib.stride_tricks.as_strided(pool, shape=a.shape, strides=a.strides)
+            ops.append(a)
+        return einsum(spec, *ops, **kwargs)
+
+    return backed
+
+
+@pytest.mark.parametrize("f", [0, 2])
+def test_no_fit_reads_an_empty_operand(f, monkeypatch):
+    mom = generated(5, n=30, p=4, f=f)
+    rows = np.r_[0:10, 14:30]
+    batches = [*subsets(4, range(5)), np.empty((0, 2), dtype=int)]
+    want = [
+        [mom.fit_batch(idx) for idx in batches],
+        [mom.restrict(rows).fit_batch(idx) for idx in batches],
+    ]
+
+    monkeypatch.setattr(np, "einsum", nan_backed(np.einsum))
+    got = [
+        [mom.fit_batch(idx) for idx in batches],
+        [mom.restrict(rows).fit_batch(idx) for idx in batches],
+    ]
+    oracles = [Oracle(mom.bound), Oracle(mom.bound, rows)]
+    for oracle, fits, wanted in zip(oracles, got, want, strict=True):
+        for batch, before in zip(fits, wanted, strict=True):
+            for name in ("ok", "pivot", "alpha", "gamma", "beta", "rss", "sigma2", "cov"):
+                np.testing.assert_array_equal(getattr(batch, name), getattr(before, name), name)
+            for i in range(len(batch)):
+                oracle.assert_equal(batch[i])
+
+
 # --- equivalent inputs --------------------------------------------------------------------
 
 
