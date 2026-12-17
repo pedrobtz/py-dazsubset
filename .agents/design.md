@@ -307,6 +307,18 @@ Settled 2026-12-17 (Stage 1):
   dropping that series alone would gain. The target is not listed; it
   cannot be dropped.
 
+Settled 2026-12-17 (Stage 7), D32:
+
+- **`ds.search` binds the declaration on the frame as given**, before
+  any rule applies: `exclude` keeps a series or a term out of every
+  model, and does not drop the series before binding, so it does not
+  give back the periods the series costs the common sample (§7.2,
+  "Settled"). To win them back, drop the column from the frame;
+  `sample_cost()` lists what each series costs. Reason: one sample per
+  declaration and frame, so searches that differ only in their rules
+  score their models on the same rows and compare, and `explain` fits an
+  excluded model on those rows and names the rule that keeps it out.
+
 ### 5.3 Collinearity
 
 With the columns scaled to unit variance, the Cholesky pivot of the j-th
@@ -850,6 +862,8 @@ Settled 2026-12-17 (Stage 4), where this section left the API open:
   not in k. `of=` lists series. A quota counts the required terms. On
   moments already bound, `exclude` keeps a term out of every model; it
   does not give back the periods the series cost the common sample.
+  `ds.search` binds before any rule applies, so the same holds there
+  (§5.2, D32).
 - **Contradictions are refused:** a required term excluded, a required
   series whose every term is excluded, two required terms of one series
   under `one_per_base`, a rule given twice, two `max_abs_corr` or two
@@ -1301,6 +1315,35 @@ A reviewer records the choice with `ms.select(...)`; the selected file
 is deployable as it stands, and `m.save` extracts one model, id
 included, for production (dazmodel §5.6).
 
+Settled 2026-12-17 (Stage 7), D34:
+
+- **`set`** is `{"kind": "search", "entries", "search", "full_results",
+  "run"}`. `entries` gives each model `rank` and `tie_group`, which in
+  0.1 is the model's rank: every model is its own tie group until
+  §8.3's tie groups (0.2). `full_results` names the sidecar beside the
+  file; `save` writes it, and `to_modelset`, which has no path, does
+  not.
+- **`set.search`** (hashed): `id`; `inputs`, the document the search id
+  hashes (§10.3, "Settled"); `replayable`; `n`; `tau`, τ_k by size (an
+  integer below 2^53, a float from there, as `dm.canonical` holds
+  numbers); `counts`, `Attrition.to_dict()` by size; `finalists`, the
+  number refitted; and `results`, the sidecar's `format`, `rows` and
+  `sha256`. The null and the inclusion shares are 0.2's (§8.3); until
+  then `inputs` holds `"null": null` and there are no shares. γ is in
+  the score step's record, `top` and `variants` in `inputs.ranking`.
+- **`set.run`** (unhashed): `versions` (`dazsubset`, `dazmodel`, NumPy,
+  pandas, statsmodels, pyarrow or null, and Python), `engine`, `batch`,
+  `threads` (1 for the naive engine), `started` (UTC, to the second),
+  `seconds`, `evaluated` (the subsets enumerated) and `platform`.
+  `dazmodel` keeps a key of `set` it does not know, and does not hash
+  it.
+- **Models** are the first `n` finalists, `n` from 1 to 1,000 (default
+  5; all of them when there are fewer), each
+  `Finalist.to_dazmodel(provenance={"search": id, "data": fingerprint})`.
+  A search with no finalist has no file (`ValueError`), and one above
+  64 MiB is refused by `dazmodel` before anything is written, the
+  sidecar included.
+
 ### 10.3 Audit trail
 
 - **Search id.** `"sha256:"` plus the hash of `dm.canonical` of the
@@ -1328,6 +1371,49 @@ included, for production (dazmodel §5.6).
   full kept list, and stores the sidecar's SHA-256 in `set.search`, since
   `set.full_results` is not hashed and the list could otherwise be
   altered or lost unnoticed.
+
+Settled 2026-12-17 (Stage 7), D34:
+
+- **The inputs** the search id hashes, which `set.search.inputs` holds,
+  are `{"format": "dazsubset.search/1", "data", "candidates", "rules",
+  "steps", "k", "ranking", "sample", "tol", "seed", "maxlags", "null"}`:
+  the fingerprint; `Candidates.to_dict()` (target and chain, candidates,
+  fixed terms, holdout); the rules' and the steps' records (§6.3, §7.2);
+  `[lo, hi]`; `{"top", "variants"}`; `Sample.to_dict()`; the pivot
+  tolerance; the seed; the refits' HAC lags; and the null. `tol` and
+  `maxlags` are added to the list above, since both change the file
+  (which subsets are refused as collinear, the standard errors written).
+  The batch size, the engine's name and `progress` are not inputs: they
+  change neither the ranking nor the refits (D27). A record that is not
+  JSON data (a custom step whose `to_dict()` gives a NaN) is refused
+  before the search, with a `ValueError`.
+- **The fingerprint** covers every series the search reads (the target,
+  the fixed series and every candidate series, an excluded one included,
+  D32) over every period of the frame: the periods as text (`"2005Q1"`),
+  the values as floats, a missing one as null. Neither the column order
+  nor the dtype reaches it.
+- **`res.explain(terms)`** returns a `ds.Explanation`, judging the model
+  as the search does: its size first (`"not searched"`), then the
+  structural rules in a fixed order (`exclude`, `require`,
+  `one_per_base`, `at_least`, `at_most`, each kind in the order given),
+  then the data rules, the pivot test, the filter step and the fit in
+  the order the counts use (`"rejected"`), then the keep step:
+  `"finalist"` (a kept family's best member), `"kept"` (another member)
+  or `"not kept"`. It has `terms`, `k`, `status`, `rejected_by` (the
+  rule's name or the counts' label), `rule` (the rule object where one
+  rule rejects: the `ds.sign` rule that sets the sign, None for a
+  declared sign), `reason` (a sentence with the numbers), `score` (the
+  engine's score; NaN when not scored), `rss`, `aic` and `bic` (the OLS
+  fit from the moments), `rank`, `entry` and `family`. Terms are names,
+  positions or `ds.Term`s, in any order, the required ones included.
+- **The sidecar** holds one row per entry of the kept list, in rank
+  order: `entry`, `rank` (null for a variant), `family`, `k`, `terms`,
+  `score`, `aic`, `bic` and `rss` (a non-finite number as null), but
+  not the reference rows, which are `table()`'s. JSON Lines is one
+  object a line in that key order, numbers in shortest round-trip form,
+  UTF-8, each line ending in `\n`; Parquet holds the same columns. The
+  sidecar is Parquet when pyarrow can be imported, and pyarrow is not a
+  dependency of `dazsubset`.
 
 ## 11. Integration with `dazflow`
 
@@ -1449,6 +1535,53 @@ returns the `dm.ModelSet` that `save` writes. A long search reports
 progress through `progress=` (a callable, or `True` for a bar), and
 Ctrl-C stops it at the next batch, leaving a result marked incomplete
 that cannot be saved.
+
+Settled 2026-12-17 (Stage 7), D33, where this section left the API open:
+
+- **`ds.search(space, df, k, *, rules=None, rank=None, top=50,
+  variants=3, engine="naive", seed=0, allow_large=False, maxlags=None,
+  progress=None)`** returns a `ds.SearchResult`. `rank=None` is the
+  engine's own score step, EBIC with γ 0.5 for `"naive"`; `"ebic"`,
+  `"bic"`, `ds.ebic(gamma=)` and `ds.bic()` replace it; any other value
+  is refused, and so is `rank` with an engine given its own score step,
+  as §6.3's `ds.engine.naive(fit=..., score=...)` is. `maxlags` is the
+  refits' HAC lags (§10.1). The `ds.custom` rules reach the choice of
+  engine, so `engine="compiled"` names one (§6.3); the search is
+  replayable only when neither a step nor a rule is custom.
+- **The finalists** are the best members of the kept families (§8.2),
+  refitted by `ds.finalists`; under a keep step without families, the
+  first `top` of the list.
+- **`ds.SearchResult`** is a read-only sequence of `ds.Finalist`:
+  `res[i]`, slices as tuples, `len`. It has `id`, `fingerprint`,
+  `inputs`, `complete`, `ranking` (the full kept list), `finalists`,
+  `moments`, `sample`, `replayable`, `search` and `run` (`set.search`
+  and `set.run`, §10.2).
+- **`table()`** has one row per finalist, `rank`, `entry` (its position
+  in the full list), `kind` (`"finalist"`), `family`, `k`, `terms`,
+  `score`, `aic`, `bic`, `rss` and `also` (the terms of the other kept
+  members of its family), then the reference rows, unranked (`kind`
+  `"fixed"` and `"required"`, scored by their BIC when the score is BIC
+  or EBIC, τ_0 being 1). The flags above are §8.2's diagnostics (0.2).
+  `by_size(k)` is the full list of one size, a member that is not a
+  finalist being a `"variant"`; `attrition()` is the counts as a frame
+  indexed by `k`.
+- **`compare(*finalists)`** has columns `(name, "estimate")` and
+  `(name, "se")` for each model, and rows the union of their
+  coefficients, then `n`, `rss`, `r2`, `aic`, `bic` and `score`.
+- **`to_modelset(n=5)`** is the set `save(path, n=5)` writes, with the
+  same set id, less `set.full_results`, which only `save` knows. `save`
+  takes a path, since the sidecar goes beside it, and returns nothing.
+- **`progress`** is called as `progress(done, total)` after each batch,
+  with the subsets enumerated so far and the count made before the
+  search (None when the enumerate step cannot count); `True` draws one
+  line on stderr.
+- **Ctrl-C.** In the main thread, the first SIGINT during the batches
+  stops the search before its next batch, and a second ends the call
+  with `KeyboardInterrupt`; a `KeyboardInterrupt` raised inside a batch,
+  in any thread, stops it too. What the batches that ran kept is
+  ranked and refitted, `complete` is False, and `save` and
+  `to_modelset` raise `RuntimeError`. Reason: an incomplete list is no
+  search the id describes, but its finalists are worth a look.
 
 Lower-level pieces are public for other front ends:
 
@@ -1749,6 +1882,28 @@ Each decision has its date and, where it came from the review of
   and `inference` are `dazsubset`'s (§10.1, "Settled"). The written model
   must be the fit of the column `from_statsmodels` checks against the
   frame, and a custom fit's RSS is not the model the file holds.
+- **D32 (2026-12-17, Stage 7), `exclude` and the sample:** `ds.search`
+  binds the declaration on the frame as given, so `exclude` does not
+  drop a series before binding (§5.2, §7.2, "Settled"). One sample per
+  declaration and frame lets searches that differ in their rules
+  compare, and `explain` fit and name an excluded model; dropping the
+  column gives the periods back.
+- **D33 (2026-12-17, Stage 7), `ds.search` and its result:** the
+  signature, with `rank=None` as the engine's own score step, `rank`
+  refused beside an engine's own score step, and `maxlags=`; a read-only
+  sequence of finalists with `table`, `by_size`, `attrition`,
+  `explain`, `compare`, `to_modelset` and `save`; progress after each
+  batch; Ctrl-C at the next batch, leaving a result that is not written
+  (§12, "Settled"). §6.3's engine with its own score takes no `rank`,
+  and one search has one ranking to record.
+- **D34 (2026-12-17, Stage 7), the file and its audit trail:**
+  `set.search` holds the hashed inputs as `inputs`, `tol` and `maxlags`
+  added to §10.3's list, with n, τ_k, the counts and the sidecar's
+  format, rows and SHA-256; `set.run` holds the versions and the
+  timing; `tie_group` is the rank in 0.1; the sidecar is JSON Lines, or
+  Parquet when the optional pyarrow is installed (§10.2, §10.3,
+  "Settled"). Both added inputs change the file, and anyone can
+  recompute the id from `set.search.inputs` alone.
 
 ## 16. Roadmap
 
