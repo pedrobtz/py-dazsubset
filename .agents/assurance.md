@@ -13,9 +13,10 @@ portfolio's check can read the file).
   run on. `mutation` is mutmut, on a schedule (roadmap Stage 9).
 - **Oracle** names what knows the answer; **Carried by** names the test
   that compares against it. A test that only runs the code is not one.
-- Written at Stage 0 (#5), when the package has no behaviour: every row
-  below is a `gap` on the stage issue that builds the boundary, object or
-  limit and adds its oracle. Stage 9 (#14) checks that none is left.
+- Written at Stage 0 (#5), when the package had no behaviour: every row
+  below was a `gap` on the stage issue that builds the boundary, object or
+  limit and adds its oracle, and each stage fills its own (Stage 1, #6:
+  the frame in and the term names). Stage 9 (#14) checks that none is left.
 
 ## Kinds
 
@@ -44,8 +45,8 @@ One row per boundary the package crosses, in each direction it crosses it.
 <!-- markdownlint-disable MD013 -->
 | Boundary | Oracle | Carried by |
 | --- | --- | --- |
-| a frame in: candidate columns, the common sample and the holdout (design §5.2, §7.1) | the same terms built by hand with pandas; `dropna` on the columns the search reads | gap #6 |
-| term names in `dazmodel`'s equation form (design §7.1) | `Model.equation()` of a `dazmodel` model exported with that term | gap #6 |
+| a frame in: candidate columns, the common sample and the holdout (design §5.2, §7.1) | the same terms built by hand with pandas; `dropna` on the columns the search reads; the same space bound without a series, for `sample_cost()`; the series and period a test put each fault at | `tests/test_candidates.py::test_columns_equal_the_terms_built_by_hand`, `::test_every_chain_of_design_6_is_built_as_pandas_builds_it`; `tests/test_sample.py::test_the_common_sample_is_dropna_on_every_column_read_minus_the_holdout`, `::test_each_period_sample_cost_reports_is_gained_by_dropping_that_series`, and the refusal tests there |
+| term names in `dazmodel`'s equation form (design §7.1), and the target chains it has a correction for | `Model.equation()` of a model exported with that term by `dm.from_statsmodels`, whose parity check also rebuilds each column from the raw frame; its refusal of a target chain | `tests/test_candidates.py::test_names_are_the_spelling_of_dazmodel_equation`; `tests/test_sample.py::test_a_target_chain_is_refused_exactly_when_dazmodel_has_no_correction` |
 | a finalist into statsmodels: the HAC refit and the RSS check (design §10.1) | a statsmodels fit written independently in the test from the same columns | gap #11 |
 | a finalist into `dazmodel` through `dm.from_statsmodels` (design §10.1) | `dazmodel` loads it and predicts as the refit's `predict` does | gap #11 |
 | the file written by `res.save` (design §10.2) | `dm.load`, and `jsonschema` on `dazmodel`'s published JSON Schema | gap #12 |

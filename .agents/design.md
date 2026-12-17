@@ -220,6 +220,23 @@ their "RSS" is no model's RSS. `dazflow` settled the same way (dazflow
 - Crisis periods cannot be dropped, since `dazmodel` needs consecutive
   periods; they are handled by dummy series declared as fixed terms.
 
+Settled 2026-12-17 (Stage 1):
+
+- **A gap** is a missing value between a series' first and last observed
+  levels, wherever it falls; an infinite value is present, and refused
+  by the chain where it is read. A series without values is refused.
+- **A chain's domain** is checked on exactly the levels the sample and
+  the holdout read, through `dazmodel`'s chains, so a bad level before
+  the sample is not an error and one the holdout reads is.
+- **The holdout** as a count leaves at least one period in the sample; as
+  a first period, it is a period after the first and at most the last on
+  which every column is present.
+- **`sample_cost()`** is a frame indexed by the candidate and fixed
+  series, costliest first: `first` and `last` observed levels, `reads`
+  (the longest chain and lag), `lost` and `periods`, the sample periods
+  dropping that series alone would gain. The target is not listed; it
+  cannot be dropped.
+
 ### 5.3 Collinearity
 
 With the columns scaled to unit variance, the Cholesky pivot of the j-th
@@ -477,6 +494,37 @@ space = ds.Candidates(
   equation from `dazflow` and from `dazsubset` must be spelled the same
   way; a public `dm.term_name(series, chain, lag)` is proposed to
   `py-dazmodel` so every producer agrees (Q17).
+
+Settled 2026-12-17 (Stage 1), where this section left the API open:
+
+- **Binding.** `space.bind(df)` returns a `ds.BoundCandidates`, which
+  holds `sample` and `sample_cost()` (§5.2), the terms (`target`, `fixed`,
+  `terms`, each a `ds.Term` with `name`, `series`, `chain`, `lag`,
+  `tags`, `sign`) and the columns on the sample (`y`, `F`, `X`; `frame`
+  adds the holdout). `search` and `moments` bind for themselves. Reason:
+  the declaration holds no data (D16), so the sample lives on its
+  binding, not on `Candidates`.
+- **Which series.** Every column of the frame other than the target and
+  the fixed series is a candidate; a series, tag or key the declaration
+  names and the frame lacks is refused. A series key wins over a tag
+  key, a tag key over `"*"`; a series in two tags whose chains or lags
+  differ is refused. A tag may not share a series' name.
+- **Column order:** series by name, then each chain in the order
+  declared, then lags ascending. Reason: ties are broken by index (§6),
+  so the order must not depend on the frame's column order, which the
+  data fingerprint (§10.3) ignores.
+- **The frame** is indexed by a pandas `PeriodIndex` of frequency M,
+  Q-DEC or Y-DEC, consecutive, each period once. Period text labels,
+  which `dazmodel` also reads, are refused with the conversion to write:
+  pandas does the period arithmetic. A trend needs its `start`.
+- **Names** come from `dazmodel`'s own spelling of a term in
+  `Model.equation()`, and the target-chain check from its own correction
+  rule (dazmodel §8.4), both private functions of the pinned commit,
+  called only from `dazsubset._dazmodel`, until Q17 makes them public.
+  Reason: a second spelling could drift from the one hashed into ids;
+  the tests compare both with `dazmodel`'s public behaviour.
+- **Refusals** are `ds.CandidatesError`, a `ValueError` with `series` and
+  `period` attributes (None where there is none), named in the message.
 
 ### 7.2 Rules
 
@@ -1136,7 +1184,9 @@ Settled questions keep their numbers and point to their decision.
     `"exhaustive": false`, or only the refusal of §6.4.
 17. **Q17, proposals to `py-dazmodel`:** a public
     `dm.term_name(series, chain, lag)` so every producer spells terms
-    alike (§7.1); and two out-of-time fields for challenge sets, one-step
+    alike (§7.1), and a public test of whether a target chain has a
+    correction (dazmodel §8.4), both read privately until then (Stage 1,
+    2026-12-17); and two out-of-time fields for challenge sets, one-step
     errors on the model's scale and the level path (§9.1).
 
 ## 15. Decisions
