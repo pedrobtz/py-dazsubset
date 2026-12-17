@@ -4,9 +4,10 @@ Base classes: `Enumerate`, `Filter`, `Fit`, `Score` and `Keep`. A step is any ca
 with its step's signature, a plain function or an instance of a subclass; a keep step
 holds state, so it is always a `Keep`.
 
-Defaults: `Combinations` (base first, optionally one term per series), `Rules` (no
-rules before Stage 4), `OLS` (from the moments, with the pivot test), `RSS` (the
-provisional score; Stage 5 brings the criteria) and `TopN` (Stage 5 brings families).
+Defaults: `Combinations` (base first, the subsets the structural rules admit),
+`Rules` (the rules of design §7.2, ``ctx.rules``), `OLS` (from the moments, with the
+pivot test), `RSS` (the provisional score; Stage 5 brings the criteria) and `TopN`
+(Stage 5 brings families).
 
 What they pass: `Context` (read-only, one per subset size), `Batch` (the subsets and
 what the steps made of them) and `ds.Fitted` (what a fit step returns).

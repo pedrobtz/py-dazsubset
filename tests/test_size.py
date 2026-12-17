@@ -38,10 +38,8 @@ def enumerated(mom, k, one_per_base, batch):
         seen.append(batch_.idx.copy())
         return np.ones(len(batch_.idx), dtype=bool)
 
-    engine = ds.engine.naive(
-        enumerate=ds.steps.Combinations(one_per_base=one_per_base), filter=spy, batch=batch
-    )
-    ranking = engine(mom, k=k, top=1)
+    engine = ds.engine.naive(filter=spy, batch=batch)
+    ranking = engine(mom, k=k, rules=[ds.one_per_base()] if one_per_base else [], top=1)
     rows = np.concatenate(seen) if seen else np.empty((0, k), dtype=int)
     return rows, ranking, [len(r) for r in seen]
 
@@ -75,9 +73,8 @@ def test_the_count_of_equal_series_is_comb_times_a_power(m, v, k):
 def test_the_engine_counts_each_size_from_the_series(one_per_base):
     sizes = [3, 1, 2, 4]
     mom = ds.moments(space_of_groups(sizes), frame(1, ["y", "s0", "s1", "s2", "s3"], n=20))
-    ranking = ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=one_per_base))(
-        mom, k=(1, 5), top=1
-    )
+    rules = [ds.one_per_base()] if one_per_base else []
+    ranking = ds.engine.naive()(mom, k=(1, 5), rules=rules, top=1)
     p = sum(sizes)
     if one_per_base:
         expected = {
@@ -192,3 +189,31 @@ def test_the_engine_refuses_a_space_above_the_limit_before_enumerating(monkeypat
         ranking = engine(mom, k=(1, 4), top=1)
     assert calls == [1, 2, 3, 4]
     assert dict(ranking.counts) == {1: 6, 2: 15, 3: 20, 4: 15}
+
+
+@pytest.mark.parametrize(("limit", "refused"), [(23, True), (24, False), (25, False)])
+def test_the_refusal_counts_the_subsets_the_structural_rules_admit(monkeypatch, limit, refused):
+    # Series of 2, 2, 1 and 1 terms under one_per_base with s0 required: one of the
+    # 2 terms of s0 and k - 1 of the other series, 2 + 2 x 4 + 2 x 5 + 2 x 2 = 24
+    # subsets for k = 1 to 4, against the 56 of the unrestricted space; the limit is
+    # set to 24 - 1, 24 and 24 + 1.
+    mom = ds.moments(space_of_groups([2, 2, 1, 1]), frame(1, ["y", "s0", "s1", "s2", "s3"], n=20))
+    rules = [ds.one_per_base(), ds.require("s0")]
+    by_size = {
+        k: sum(
+            1
+            for c in itertools.combinations(range(mom.p), k)
+            if len({mom.terms[j].series for j in c}) == k and any(j in (0, 1) for j in c)
+        )
+        for k in (1, 2, 3, 4)
+    }
+    assert by_size == {1: 2, 2: 8, 3: 10, 4: 4}
+    monkeypatch.setattr(_engine, "LIMIT", limit)
+    engine = ds.engine.naive()
+    if refused:
+        with pytest.raises(ValueError, match=r"24 subsets.*limit of 23"):
+            engine(mom, k=(1, 4), rules=rules, top=1)
+        ranking = engine(mom, k=(1, 4), rules=rules, top=1, allow_large=True)
+    else:
+        ranking = engine(mom, k=(1, 4), rules=rules, top=1)
+    assert dict(ranking.counts) == by_size

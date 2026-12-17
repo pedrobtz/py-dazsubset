@@ -1,7 +1,8 @@
 """The naive engine: the five steps put together, the size refusal and the rescoring (design §6).
 
-`naive(...)` returns a `NaiveEngine`; calling it on `Moments` runs, for each size,
-every batch through `enumerate`, `filter`, `fit`, `score` and `keep`, then rescores
+`naive(...)` returns a `NaiveEngine`; calling it on `Moments` with rules (design
+§7.2) runs, for each size, every batch through `enumerate`, the rules and `filter`,
+`fit`, `score` and `keep`, counting what each rule rejects, then rescores
 what the keep step held in one routine (`rescore`) and lets the keep step pick the
 shortlist. The rescoring is what makes the result independent of the engine, the
 batch size and the order of the batches: the kept subsets are refitted and rescored
@@ -13,18 +14,18 @@ lexicographic index.
 from __future__ import annotations
 
 import copy
-import hashlib
-import inspect
 import numbers
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 
+from dazsubset import _rules
 from dazsubset._fit import readonly
 from dazsubset._moments import Moments
+from dazsubset._records import qualified, source_hash
 from dazsubset._steps import (
     BUILTIN,
     DEFAULTS,
@@ -36,7 +37,16 @@ from dazsubset._steps import (
     context_arrays,
 )
 
-__all__ = ["LIMIT", "TIE", "NaiveEngine", "Ranking", "check_size", "naive", "resolve"]
+__all__ = [
+    "LIMIT",
+    "TIE",
+    "Attrition",
+    "NaiveEngine",
+    "Ranking",
+    "check_size",
+    "naive",
+    "resolve",
+]
 
 LIMIT = 10**9
 """The naive engine refuses a search of more subsets than this without ``allow_large``
@@ -52,6 +62,49 @@ KINDS = ("enumerate", "filter", "fit", "score", "keep")
 
 
 # --- the result ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Attrition:
+    """What became of the subsets of one size (design §10.3): ``set.search.counts``.
+
+    ``admitted == sum(rejected.values()) + collinear + scored``.
+
+    Attributes
+    ----------
+    k : int
+        The size: searched terms, the required ones not counted.
+    admitted : int
+        The subsets the structural rules admit (design §8.1), as enumerated.
+    rejected : Mapping of str to int
+        For each data rule, in the order they reject (``max_abs_corr``, each
+        ``custom:<module>:<qualname>``, ``max_vif``, ``signs``), then ``filter`` for
+        a custom filter step: the subsets it rejected first. Every rule in force has
+        an entry, 0 included.
+    collinear : int
+        The subsets the pivot test refused (design §5.3), or a custom fit refused.
+    scored : int
+        The subsets fitted and scored.
+    kept : int
+        The subsets of this size in the shortlist.
+    """
+
+    k: int
+    admitted: int
+    rejected: Mapping[str, int]
+    collinear: int
+    scored: int
+    kept: int
+
+    def to_dict(self) -> dict[str, Any]:
+        """The counts as JSON data."""
+        return {
+            "admitted": self.admitted,
+            "rejected": dict(self.rejected),
+            "collinear": self.collinear,
+            "scored": self.scored,
+            "kept": self.kept,
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -73,6 +126,8 @@ class Ranking:
     counts : Mapping of int to int or None
         For each size, the subsets the enumeration covers, counted before the
         search (design §6.4); None where the enumerate step cannot count.
+    attrition : Mapping of int to Attrition
+        For each size, what became of its subsets (design §10.3).
     """
 
     idx: tuple[tuple[int, ...], ...]
@@ -81,6 +136,7 @@ class Ranking:
     score: np.ndarray
     rss: np.ndarray
     counts: Mapping[int, int | None]
+    attrition: Mapping[int, Attrition] = field(default_factory=lambda: MappingProxyType({}))
 
     def __len__(self) -> int:
         return len(self.idx)
@@ -95,6 +151,7 @@ class Ranking:
             score=readonly(self.score[pos].copy()),
             rss=readonly(self.rss[pos].copy()),
             counts=self.counts,
+            attrition=self.attrition,
         )
 
     def by_size(self, k: int) -> Ranking:
@@ -149,28 +206,12 @@ def _is_builtin(kind: str, step: Any) -> bool:
     return type(step) in BUILTIN[kind]
 
 
-def _qualified(step: Any) -> tuple[str, Any]:
-    """``module:qualname`` of a step, and the object whose source it is."""
-    target = step if inspect.isroutine(step) else type(step)
-    module = getattr(target, "__module__", None) or "?"
-    qualname = getattr(target, "__qualname__", None) or getattr(target, "__name__", "?")
-    return f"{module}:{qualname}", target
-
-
-def _source_hash(target: Any) -> str | None:
-    try:
-        source = inspect.getsource(target)
-    except (OSError, TypeError):
-        return None
-    return hashlib.sha256(source.encode("utf-8")).hexdigest()
-
-
 def record(kind: str, step: Any) -> dict[str, Any]:
     """The record of one step for ``set.search.steps`` (design §6.3)."""
     if _is_builtin(kind, step):
         return {"step": kind, "name": type(step).__name__, "params": step.to_dict()}
-    name, target = _qualified(step)
-    out: dict[str, Any] = {"step": kind, "custom": name, "sha256": _source_hash(target)}
+    name, target = qualified(step)
+    out: dict[str, Any] = {"step": kind, "custom": name, "sha256": source_hash(target)}
     to_dict = getattr(step, "to_dict", None)
     if callable(to_dict):
         out["params"] = to_dict()
@@ -178,11 +219,16 @@ def record(kind: str, step: Any) -> dict[str, Any]:
 
 
 def describe(step: Any) -> str:
-    """A step's name for a message: its class for a built-in, ``module:qualname`` otherwise."""
+    """A step's name for a message: its class for a built-in, ``module:qualname`` otherwise.
+
+    A `ds.custom` rule is named by its function.
+    """
+    if isinstance(step, _rules.Custom):
+        return step.name
     for kind in KINDS:
         if _is_builtin(kind, step):
             return f"{type(step).__name__}()"
-    return _qualified(step)[0]
+    return qualified(step)[0]
 
 
 # --- the engine ----------------------------------------------------------------------------
@@ -290,11 +336,12 @@ class NaiveEngine:
         moments: Moments,
         k: Any,
         *,
+        rules: Any = None,
         top: int = 50,
         seed: int = 0,
         allow_large: bool = False,
     ) -> Ranking:
-        """Search the subsets of the sizes `k` of these moments.
+        """Search the subsets of the sizes `k` of these moments under the rules.
 
         Parameters
         ----------
@@ -302,7 +349,10 @@ class NaiveEngine:
             The moments of the bound declaration (`ds.moments`).
         k : int or (int, int)
             The subset size, or the sizes lo to hi, both included; at least 1.
-            Fixed terms are extra.
+            Fixed terms and required terms are extra.
+        rules : list of Rule, optional
+            The rules of design §7.2 (`ds.require`, `ds.one_per_base`, ...). The
+            declaration's signs hold whether or not rules are given.
         top : int, default 50
             The subsets of each size `TopN` keeps (``ctx.top``).
         seed : int, default 0
@@ -313,7 +363,12 @@ class NaiveEngine:
         Returns
         -------
         Ranking
-            The shortlist, rescored and ranked.
+            The shortlist, rescored and ranked, with the attrition counts.
+
+        Raises
+        ------
+        RuleError
+            Rules the candidates cannot hold (`ds.rules.ruleset`).
         """
         if not isinstance(moments, Moments):
             raise TypeError(
@@ -324,6 +379,7 @@ class NaiveEngine:
         seed = _integer(seed, "seed is", 0)
         if not isinstance(allow_large, bool):
             raise TypeError(f"allow_large is True or False, not {allow_large!r}")
+        ruleset = _rules.ruleset(rules, moments, sizes)
 
         steps = dict(self._steps)
         steps["keep"] = copy.deepcopy(steps["keep"])  # each search starts afresh
@@ -334,6 +390,7 @@ class NaiveEngine:
             top=top,
             rng=np.random.default_rng(seed),
             batch=self._batch,
+            rules=ruleset,
             **context_arrays(moments),
         )
         contexts = [replace(base, k=size) for size in sizes]
@@ -344,9 +401,12 @@ class NaiveEngine:
             counts[ctx.k] = count(ctx) if callable(count) else None
         check_size(counts, allow_large=allow_large)
 
+        tallies = {
+            ctx.k: _Tally(ruleset.labels, custom_filter=_custom_filter(steps)) for ctx in contexts
+        }
         for ctx in contexts:
             for idx in _batches(steps["enumerate"], ctx):
-                _search(steps, Batch(idx=idx, k=ctx.k), ctx)
+                _search(steps, Batch(idx=idx, k=idx.shape[1]), ctx, tallies[ctx.k])
 
         ranking = rescore(steps, contexts, MappingProxyType(counts))
         out = steps["keep"].shortlist(ranking, base)
@@ -355,7 +415,9 @@ class NaiveEngine:
                 f"the keep step {describe(steps['keep'])} gave a shortlist that is not a "
                 f"Ranking: {out!r}"
             )
-        return out
+        kept = out.k.tolist()
+        attrition = {k: t.result(k, kept.count(k)) for k, t in tallies.items()}
+        return replace(out, attrition=MappingProxyType(attrition))
 
 
 # --- one batch -----------------------------------------------------------------------------
@@ -372,16 +434,26 @@ def _batches(step: Any, ctx: Context) -> Iterator[np.ndarray]:
                 f"the enumerate step {describe(step)} returns an iterator of index arrays, "
                 f"not {rows!r}"
             )
+    required = ctx.rules.required
     for idx in rows:
-        yield _check_idx(step, idx, ctx)
+        arr = _check_idx(step, idx, ctx, ctx.k)
+        if required:
+            # The required terms are in every model, and not in k (design §8.1).
+            full = np.empty((len(arr), ctx.k + len(required)), dtype=np.intp)
+            full[:, : ctx.k] = arr
+            full[:, ctx.k :] = required
+            arr = _check_idx(step, full, ctx, ctx.k + len(required), required=True)
+        yield arr
 
 
-def _check_idx(step: Any, idx: Any, ctx: Context) -> np.ndarray:
+def _check_idx(
+    step: Any, idx: Any, ctx: Context, width: int, *, required: bool = False
+) -> np.ndarray:
     arr = np.asarray(idx)
     name = describe(step)
-    if arr.ndim != 2 or arr.shape[1] != ctx.k:
+    if arr.ndim != 2 or arr.shape[1] != width:
         raise ValueError(
-            f"the enumerate step {name} gave an array of shape {arr.shape}, not (B, {ctx.k})"
+            f"the enumerate step {name} gave an array of shape {arr.shape}, not (B, {width})"
         )
     if arr.size and (arr.dtype == bool or not np.issubdtype(arr.dtype, np.integer)):
         raise TypeError(f"the enumerate step {name} gave {arr.dtype} values, not integer positions")
@@ -396,8 +468,9 @@ def _check_idx(step: Any, idx: Any, ctx: Context) -> np.ndarray:
         if ctx.k > 1:
             rows = np.flatnonzero((arr[:, 1:] == arr[:, :-1]).any(axis=1))
             if rows.size:
+                also = " (with the required terms, which the engine adds)" if required else ""
                 raise ValueError(
-                    f"the enumerate step {name} gave a subset holding a term twice: "
+                    f"the enumerate step {name} gave a subset holding a term twice{also}: "
                     f"{arr[rows[0]].tolist()}"
                 )
     return readonly(arr)
@@ -447,11 +520,42 @@ def _fitted(steps: dict[str, Any], batch: Batch, ctx: Context) -> Batch:
     return replace(batch, score=readonly(score.copy()))
 
 
-def _search(steps: dict[str, Any], batch: Batch, ctx: Context) -> None:
-    """One batch through the filter, the fit, the score and the keep step."""
-    if not len(batch.idx):
-        return
-    step = steps["filter"]
+def _custom_filter(steps: dict[str, Any]) -> bool:
+    return not _is_builtin("filter", steps["filter"])
+
+
+class _Tally:
+    """The attrition counts of one size, added up batch by batch."""
+
+    def __init__(self, labels: Sequence[str], *, custom_filter: bool):
+        self.labels = tuple(labels)
+        self.admitted = 0
+        self.rejected = dict.fromkeys(self.labels, 0)
+        if custom_filter:
+            self.rejected["filter"] = 0
+        self.collinear = 0
+        self.scored = 0
+
+    def add(self, codes: np.ndarray) -> None:
+        self.admitted += int((codes != _rules.NOT_ADMITTED).sum())
+        self.collinear += int((codes == _rules.COLLINEAR).sum())
+        if self.labels:
+            hits = np.bincount(codes[codes > 0], minlength=len(self.labels) + 1)
+            for i, label in enumerate(self.labels):
+                self.rejected[label] += int(hits[i + 1])
+
+    def result(self, k: int, kept: int) -> Attrition:
+        return Attrition(
+            k=k,
+            admitted=self.admitted,
+            rejected=MappingProxyType(dict(self.rejected)),
+            collinear=self.collinear,
+            scored=self.scored,
+            kept=kept,
+        )
+
+
+def _mask(step: Any, batch: Batch, ctx: Context) -> np.ndarray:
     mask = np.asarray(step(batch, ctx))
     if mask.shape != (len(batch.idx),):
         raise ValueError(
@@ -460,10 +564,30 @@ def _search(steps: dict[str, Any], batch: Batch, ctx: Context) -> None:
         )
     if mask.dtype != bool:
         raise TypeError(f"the filter step {describe(step)} gives a boolean mask, not {mask.dtype}")
-    batch = replace(batch, idx=readonly(batch.idx[mask]), mask=readonly(mask.copy()))
+    return mask
+
+
+def _search(steps: dict[str, Any], batch: Batch, ctx: Context, tally: _Tally) -> None:
+    """One batch through the rules, the filter, the fit, the score and the keep step."""
     if not len(batch.idx):
         return
+    codes = ctx.rules.verdict(batch, ctx)
+    tally.add(codes)
+    mask = codes == 0
+    step = steps["filter"]
+    if not _is_builtin("filter", step) and mask.any():
+        # A custom filter runs after the rules, on what they admit (design §6.3).
+        where = np.flatnonzero(mask)
+        inner = _mask(step, replace(batch, idx=readonly(batch.idx[where])), ctx)
+        tally.rejected["filter"] += int((~inner).sum())
+        mask[where[~inner]] = False
+    batch = replace(batch, idx=readonly(batch.idx[mask]), mask=readonly(mask))
+    if not len(batch.idx):
+        return
+    before = len(batch.idx)
     batch = _fitted(steps, batch, ctx)
+    tally.collinear += before - len(batch.idx)
+    tally.scored += len(batch.idx)
     if len(batch.idx):
         steps["keep"](batch, ctx)
 
@@ -500,7 +624,8 @@ def rescore(
 
     The one routine every engine's output goes through: the kept subsets of each
     size, distinct and in lexicographic order, are fitted and scored again by the
-    engine's own fit and score steps, then ranked by `order`.
+    engine's own fit and score steps, then ranked by `order`. A kept row holds the
+    required terms; its size is the searched terms' (design §8.1).
     """
     by_size: dict[int, list[np.ndarray]] = {}
     for idx in steps["keep"].kept():
@@ -517,11 +642,12 @@ def rescore(
     score_all: list[np.ndarray] = []
     rss_all: list[np.ndarray] = []
     for ctx in contexts:
-        if ctx.k not in by_size:
+        width = ctx.k + len(ctx.rules.required)
+        if width not in by_size:
             continue
-        rows = _check_idx(steps["enumerate"], np.concatenate(by_size[ctx.k]), ctx)
+        rows = _check_idx(steps["enumerate"], np.concatenate(by_size[width]), ctx, width)
         rows = readonly(np.unique(rows, axis=0))
-        batch = _fitted(steps, Batch(idx=rows, k=ctx.k), ctx)
+        batch = _fitted(steps, Batch(idx=rows, k=width), ctx)
         idx_all += [tuple(int(j) for j in r) for r in batch.idx]
         k_all += [ctx.k] * len(batch.idx)
         score_all.append(batch.score)

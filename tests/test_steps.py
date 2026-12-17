@@ -255,8 +255,10 @@ def test_the_context_holds_the_moments_and_the_terms_as_arrays():
         seen.append(ctx)
         yield from ()
 
-    ds.engine.naive(enumerate=spy)(mom, k=(1, 2), top=4, seed=3)
+    # Signs on series of several terms need one_per_base (design §7.2).
+    ds.engine.naive(enumerate=spy)(mom, k=(1, 2), rules=[ds.one_per_base()], top=4, seed=3)
     ctx = seen[0]
+    assert isinstance(ctx.rules, ds.rules.RuleSet) and ctx.rules.one_per_base
     assert [c.k for c in seen] == [1, 2] and ctx.sizes == (1, 2)
     assert ctx.moments is mom and ctx.top == 4 and ctx.batch == 500_000
     assert ctx.G is mom.G and ctx.c is mom.c and ctx.s == mom.s
@@ -340,11 +342,6 @@ def test_a_step_of_the_wrong_kind_is_refused(steps, match):
         ds.engine.naive(**steps)
 
 
-def test_combinations_takes_a_boolean():
-    with pytest.raises(TypeError, match="one_per_base is"):
-        ds.steps.Combinations(one_per_base=1)
-
-
 # --- records -----------------------------------------------------------------------------
 
 SOURCE = '''import numpy as np
@@ -372,7 +369,7 @@ def module(tmp_path, monkeypatch):
 def test_the_default_steps_are_recorded_by_name_and_parameters():
     assert ds.engine.naive().to_dict() == {
         "steps": [
-            {"step": "enumerate", "name": "Combinations", "params": {"one_per_base": False}},
+            {"step": "enumerate", "name": "Combinations", "params": {}},
             {"step": "filter", "name": "Rules", "params": {}},
             {"step": "fit", "name": "OLS", "params": {}},
             {"step": "score", "name": "RSS", "params": {}},
@@ -380,13 +377,9 @@ def test_the_default_steps_are_recorded_by_name_and_parameters():
         ],
         "replayable": True,
     }
-    engine = ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=True), batch=3)
-    assert engine.to_dict()["steps"][0]["params"] == {"one_per_base": True}
+    engine = ds.engine.naive(enumerate=ds.steps.Combinations(), batch=3)
     # The batch size depends on the machine, not the search: it is not recorded.
-    assert (
-        engine.to_dict()
-        == ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=True)).to_dict()
-    )
+    assert engine.to_dict() == ds.engine.naive().to_dict()
     assert engine.custom == ()
 
 
@@ -532,7 +525,7 @@ def test_steps_and_engines_describe_themselves(mom):
     assert (
         dict(engine.steps)["fit"].name == "Ridge" and repr(engine.steps["fit"]) == "Ridge(lam=0.5)"
     )
-    assert repr(ds.steps.Combinations()) == "Combinations(one_per_base=False)"
+    assert repr(ds.steps.Combinations()) == "Combinations()"
     assert f"fit={__name__}:Ridge" in repr(engine) and "enumerate=Combinations()" in repr(engine)
     ranking = engine(mom, k=(1, 2), top=2)
     assert repr(ranking) == "<Ranking of 4 subsets, sizes [1, 2]>"

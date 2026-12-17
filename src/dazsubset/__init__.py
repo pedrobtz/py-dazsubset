@@ -2,11 +2,23 @@
 
 from importlib.metadata import PackageNotFoundError, version
 
-from dazsubset import engine, steps
+from dazsubset import engine, rules, steps
 from dazsubset._candidates import Candidates, Trend, trend
-from dazsubset._errors import CandidatesError
+from dazsubset._errors import CandidatesError, RuleError
 from dazsubset._fit import BatchFit, SubsetFit
 from dazsubset._moments import Moments, moments
+from dazsubset._rules import (
+    at_least,
+    at_most,
+    custom,
+    exclude,
+    max_abs_corr,
+    max_vif,
+    one_per_base,
+    require,
+    rule_from_dict,
+    sign,
+)
 from dazsubset._space import BoundCandidates, Sample, Term
 from dazsubset._steps import Fitted
 
@@ -22,13 +34,25 @@ __all__ = [
     "CandidatesError",
     "Fitted",
     "Moments",
+    "RuleError",
     "Sample",
     "SubsetFit",
     "Term",
     "Trend",
     "__version__",
+    "at_least",
+    "at_most",
+    "custom",
     "engine",
+    "exclude",
+    "max_abs_corr",
+    "max_vif",
     "moments",
+    "one_per_base",
+    "require",
+    "rule_from_dict",
+    "rules",
+    "sign",
     "steps",
     "trend",
 ]
