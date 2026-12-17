@@ -162,6 +162,15 @@ class BoundCandidates:
     -----
     `X`, `y` and `F` hold the sample's rows, holdout excluded; `frame` holds
     every column on the sample and the holdout. Each returns a new frame.
+
+    Parameters
+    ----------
+    candidates, sample, target, fixed, terms
+        As the attributes.
+    frame : pandas.DataFrame
+        Every column the search reads, on the sample then the holdout.
+    cost : pandas.DataFrame
+        What `sample_cost` returns.
     """
 
     def __init__(

@@ -142,6 +142,11 @@ class Require(Rule):
     of size k holds it and k searched terms besides. A required series is satisfied
     by any term of it, a searched one or a required one; under `one_per_base`
     exactly one term of it enters.
+
+    Parameters
+    ----------
+    name : str
+        A candidate series, or a term in `dazmodel`'s equation form.
     """
 
     name: str
@@ -152,12 +157,19 @@ class Require(Rule):
         _name(self.name, "require's series or term")
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         return {"rule": "require", "name": self.name}
 
 
 @dataclass(frozen=True)
 class Exclude(Rule):
-    """No model holds this series (any term of it) or this term (design §7.2)."""
+    """No model holds this series (any term of it) or this term (design §7.2).
+
+    Parameters
+    ----------
+    name : str
+        A candidate series, or a term in `dazmodel`'s equation form.
+    """
 
     name: str
     rule: ClassVar[str] = "exclude"
@@ -167,6 +179,7 @@ class Exclude(Rule):
         _name(self.name, "exclude's series or term")
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         return {"rule": "exclude", "name": self.name}
 
 
@@ -178,6 +191,7 @@ class OnePerBase(Rule):
     structural: ClassVar[bool] = True
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         return {"rule": "one_per_base"}
 
 
@@ -210,6 +224,7 @@ class _Quota(Rule):
             object.__setattr__(self, "of", tuple(sorted(names)))
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         out: dict[str, Any] = {"rule": self.rule, "value": self.value}
         if self.tag is not None:
             out["tag"] = self.tag
@@ -220,14 +235,30 @@ class _Quota(Rule):
 
 @dataclass(frozen=True)
 class AtLeast(_Quota):
-    """At least `value` terms of the tag's series, or of the series listed."""
+    """At least `value` terms of the tag's series, or of the series listed (design §7.2).
+
+    Parameters
+    ----------
+    value : int
+        A number of terms, 0 or more. Required terms count.
+    tag, of : str or tuple of str
+        One of them: a tag of the declaration, or the series counted, sorted.
+    """
 
     rule: ClassVar[str] = "at_least"
 
 
 @dataclass(frozen=True)
 class AtMost(_Quota):
-    """At most `value` terms of the tag's series, or of the series listed."""
+    """At most `value` terms of the tag's series, or of the series listed (design §7.2).
+
+    Parameters
+    ----------
+    value : int
+        A number of terms, 0 or more. Required terms count.
+    tag, of : str or tuple of str
+        One of them: a tag of the declaration, or the series counted, sorted.
+    """
 
     rule: ClassVar[str] = "at_most"
 
@@ -239,6 +270,11 @@ class MaxAbsCorr(Rule):
     The correlation of two candidates given the constant and the fixed terms,
     ``G_ij / √(G_ii G_jj)`` on the search sample (design §5.3), recorded as
     ``"given": "fixed"``. A correlation equal to `value` passes.
+
+    Parameters
+    ----------
+    value : float
+        From 0 to 1.
     """
 
     value: float
@@ -248,6 +284,7 @@ class MaxAbsCorr(Rule):
         object.__setattr__(self, "value", _real(self.value, "max_abs_corr's value", 0.0, 1.0))
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         return {"rule": "max_abs_corr", "value": self.value, "given": "fixed"}
 
 
@@ -257,6 +294,11 @@ class MaxVIF(Rule):
 
     A term's VIF is ``1 / (1 - R²)`` of it on the constant, the fixed terms and the
     model's other terms, ``n (G_SS⁻¹)_jj``; a VIF equal to `value` passes.
+
+    Parameters
+    ----------
+    value : float
+        1 or more, finite.
     """
 
     value: float
@@ -266,6 +308,7 @@ class MaxVIF(Rule):
         object.__setattr__(self, "value", _real(self.value, "max_vif's value", 1.0, math.inf))
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         return {"rule": "max_vif", "value": self.value}
 
 
@@ -276,6 +319,15 @@ class Sign(Rule):
     It overrides the declaration's sign: for every term of the series when `chain`
     is None, for the terms through that chain otherwise (an error-correction term
     may expect the opposite sign). A chain's override wins over the series'.
+
+    Parameters
+    ----------
+    series : str
+        A candidate series.
+    sign : int
+        -1, 0 (no expectation) or 1.
+    chain : dazmodel.Chain or None
+        None for every form of the series, or the chain whose terms it holds for.
     """
 
     series: str
@@ -294,6 +346,7 @@ class Sign(Rule):
         object.__setattr__(self, "chain", _chain(self.chain, f"sign's chain for {self.series!r}"))
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         chain = None if self.chain is None else [dict(o) for o in self.chain]
         return {"rule": "sign", "series": self.series, "sign": self.sign, "chain": chain}
 
@@ -305,6 +358,11 @@ class Custom(Rule):
     It runs in the naive engine only (design §6.3), and the search it is in is not
     replayable from the file alone: the record holds the function's
     ``module:qualname`` and the SHA-256 of its source.
+
+    Parameters
+    ----------
+    fn : callable
+        ``fn(batch, ctx)``, given a `ds.steps.Batch` and its `ds.steps.Context`.
     """
 
     fn: Any
@@ -320,6 +378,7 @@ class Custom(Rule):
         return qualified(self.fn)[0]
 
     def to_dict(self) -> dict[str, Any]:
+        """The rule as JSON data, which `rule_from_dict` reads back."""
         name, target = qualified(self.fn)
         return {"rule": "custom", "custom": name, "sha256": source_hash(target)}
 
@@ -342,7 +401,14 @@ def require(name: str) -> Require:
 
 
 def exclude(name: str) -> Exclude:
-    """No model holds this series (any term of it) or this term (design §7.2)."""
+    """No model holds this series (any term of it) or this term (design §7.2).
+
+    Parameters
+    ----------
+    name
+        A candidate series, or a term in `dazmodel`'s equation form
+        (``growth(hpi, lag=4)[t-2]``).
+    """
     return Exclude(name)
 
 
@@ -368,6 +434,13 @@ def at_most(m: int, *, tag: str | None = None, of: Iterable[str] | None = None) 
     """At most `m` terms of the series of a tag, or of the series listed (design §7.2).
 
     ``at_most(1, of=["gdp", "gdi"])`` excludes the pair. Required terms count.
+
+    Parameters
+    ----------
+    m
+        A number of terms, 0 or more. Required terms count.
+    tag, of
+        One of them: a tag of the declaration, or a list of series.
     """
     return AtMost(m, tag=tag, of=None if of is None else _listed(of))
 
@@ -419,7 +492,15 @@ def sign(series: str, sign: int, *, chain: Any = None) -> Sign:
 
 
 def custom(fn: Any) -> Custom:
-    """A rule as a function ``fn(batch, ctx)`` giving a boolean mask (design §6.3, §7.2)."""
+    """A rule as a function ``fn(batch, ctx)`` giving a boolean mask (design §6.3, §7.2).
+
+    Parameters
+    ----------
+    fn
+        A function of a `ds.steps.Batch` and its `ds.steps.Context` returning one
+        boolean per row of ``batch.idx``, True to keep it. The search it is in runs
+        in the naive engine only and is not replayable from the file alone.
+    """
     return Custom(fn)
 
 
@@ -445,6 +526,11 @@ def rule_from_dict(d: Mapping[str, Any]) -> Rule:
     A ``custom`` rule is rebuilt by importing its ``module:qualname``; the SHA-256
     of the source found must equal the one recorded. Reading a file can therefore
     import a module the file names, as `ds.replay` does (design §10.3).
+
+    Parameters
+    ----------
+    d
+        A rule's `to_dict()`, or the JSON parsed from it.
 
     Raises
     ------
@@ -531,6 +617,11 @@ class RuleSet:
 
     Built by `ruleset`; read-only.
 
+    Parameters
+    ----------
+    **fields
+        The bound rules, as `ruleset` computes them.
+
     Attributes
     ----------
     rules : tuple of Rule
@@ -585,7 +676,18 @@ class RuleSet:
     # --- structural ----------------------------------------------------------------------
 
     def admits(self, idx: np.ndarray) -> np.ndarray:
-        """Whether the structural rules admit each row of `idx` (models, required terms in)."""
+        """Whether the structural rules admit each row of `idx` (models, required terms in).
+
+        Parameters
+        ----------
+        idx : numpy.ndarray of int
+            Shape (B, k): term positions, one model a row, required terms included.
+
+        Returns
+        -------
+        numpy.ndarray of bool
+            Shape (B,).
+        """
         idx = np.asarray(idx)
         ok = np.ones(len(idx), dtype=bool)
         if not len(idx):
@@ -612,6 +714,11 @@ class RuleSet:
         many terms each contributes, tracking the size, each quota's count (capped
         where it no longer matters) and which required series are met. It is τ_k of
         EBIC (design §8.1), so it is counted once per size and remembered.
+
+        Parameters
+        ----------
+        k : int
+            The searched terms, required ones not counted.
         """
         memo = self.__dict__.setdefault("_counted", {})
         if k not in memo:
@@ -655,6 +762,15 @@ class RuleSet:
 
         A family is a set of series, each giving the number of terms `comp` says; the
         quotas and required series depend on nothing else (design §6.4).
+
+        Parameters
+        ----------
+        bases : numpy.ndarray of int
+            The series' positions the families choose from.
+        families : numpy.ndarray of int
+            Shape (F, r): each family's series, as positions in `bases`.
+        comp : sequence of int
+            The number of terms each of a family's r series gives.
         """
         ok = np.ones(len(families), dtype=bool)
         series = bases[families]
@@ -675,6 +791,13 @@ class RuleSet:
         the i-th of `labels` rejects; `COLLINEAR` for one the pivot test refuses,
         found here when a rule that reads the fit (``max_vif``, the signs) needs it,
         and otherwise left to the fit step.
+
+        Parameters
+        ----------
+        batch : ds.steps.Batch
+            The rows to judge, required terms included.
+        ctx : ds.steps.Context
+            The size's context, which a custom rule is also given.
         """
         idx = batch.idx
         codes = np.zeros(len(idx), dtype=np.int64)
@@ -802,6 +925,20 @@ def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
     Names are resolved here: a rule's name is a candidate series or a term's name,
     a quota's tag is a tag of the declaration and its series are candidates. The
     declaration's signs are applied with the `Sign` rules over them.
+
+    Parameters
+    ----------
+    rules : list of Rule or None
+        The rules, as `ds.search` takes them.
+    moments : Moments
+        The search's moments, whose terms the names resolve to.
+    sizes : sequence of int, optional
+        The sizes searched: a signed series is refused when it may enter a model
+        of the largest of them twice. Empty for any size up to p.
+
+    Returns
+    -------
+    RuleSet
 
     Raises
     ------
