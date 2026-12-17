@@ -1,0 +1,98 @@
+---
+title: Get started
+---
+
+<!--
+Not run: written from .agents/design.md before the API exists.
+Replace the code with real runs, and paste their output, once the
+functions are in.
+-->
+
+Stress-testing and risk models need short equations a committee can
+defend: two to five terms, with the expected signs and no
+near-duplicates. `dazsubset` searches every subset of the candidates
+under those rules and writes the best ones as a `dazmodel` file for
+review. This page searches quarterly series for a default-rate model.
+
+```python
+import pandas as pd
+import dazsubset as ds
+
+# quarterly series indexed by period, one column per series
+df = pd.read_csv("macro.csv", index_col="period")
+
+space = ds.Candidates(
+    target="default_rate", target_chain="logit, diff(lag=1)",
+    chains={"rates": ["diff(lag=1)"], "*": ["", "growth(lag=4)"]},
+    lags={"*": range(0, 5)},
+    tags={"rates": ["policy_rate", "swap_10y"],
+          "housing": ["hpi", "mortgage_rate"]},
+    signs={"unemployment": 1, "hpi": -1},
+)
+```
+
+## One call searches every subset
+
+`search` scores every subset of each size from moments computed once on
+one common sample, so the data is read once however many subsets there
+are. The declaration holds no data, so the same one serves next
+quarter.
+
+```python
+res = ds.search(space, df, k=(1, 4))
+space.sample                        # start, end and n of the common sample
+res.table()                         # rank, terms, scores, flags
+res[0].to_statsmodels().summary()   # the best model, refitted by statsmodels
+```
+
+## Rules are data
+
+Rules declare what makes a model defensible. Each one cuts the search
+as early as it can and is stored in the file, so the search reruns. A
+wrong sign rejects a model; it is never forced. `explain` says why a
+model is not in the list.
+
+```python
+rules = [
+    ds.require("unemployment"),
+    ds.one_per_base(),
+    ds.at_least(1, tag="rates"),
+    ds.max_abs_corr(0.8),
+]
+res = ds.search(space, df, k=(1, 4), rules=rules, seed=1)
+res.explain(["unemployment[t]", "hpi[t-1]"])
+```
+
+## Families, not lags of one model
+
+Lags of a macro series fit almost alike, so a plain top list would be
+one model in many lags. Models are ranked by EBIC, which counts how many
+subsets were searched, and kept by family: the set of series they use.
+
+```python
+res = ds.search(space, df, k=(1, 4), rules=rules, rank="ebic",
+                top=50, variants=3, seed=1)
+res.by_size(3)                      # the list for three terms
+```
+
+## A shortlist for review
+
+The finalists go to one `dazmodel` file, with the rules and the search
+recorded. A reviewer selects one, and that model is extracted unchanged
+for production.
+
+```python
+import dazmodel as dm
+
+res.save("default_rate_search.json", n=5)     # the file and its full list
+ms = dm.load("default_rate_search.json")
+ms = ms.select("default_rate-1", reviewer="pb", reason="signs as expected")
+ms.default.save("default_rate_v1.json")
+```
+
+## Where next
+
+The design document specifies the sample, every rule and when it
+applies, the ranking criteria and the file. Holdout scores, finalist
+diagnostics, the search null and challenging a production model with a
+search around it are planned for 0.2, and the compiled engine for 0.3.

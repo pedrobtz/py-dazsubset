@@ -1,0 +1,1211 @@
+# dazsubset: design
+
+Adopted from
+[RFC 0089](https://github.com/pedrobtz/packages/blob/c56474e8e18e6d09e9a88c1a0b2f516832e0a1b4/rfcs/not-started/0089-dazsubset-constrained-subset-regression-search.md)
+on 2026-12-17. This file is the single source of truth for the design;
+the RFC is now a pointer here.
+
+Revised 2026-12-17 after a critical review (findings R1 to R24, kept
+with their experiments outside the repository): cross-validation from
+block moments, one common sample with a holdout, collinearity by pivot,
+no branch-and-bound engine, a specified `dazmodel` output, a search null
+that keeps the target's dynamics, families of models, signs and names
+as `dazmodel` and `dazflow` hold them, an audit trail, and one scope per
+version. Each decision is in §15 with its date; custom search steps
+(§6.3) were added the same day at the maintainer's request.
+
+- **Status:** Started. The repository is `pedrobtz/py-dazsubset`; no
+  code yet. The roadmap is `.agents/roadmap.md`.
+- **Packages:** `dazsubset`, with its compiled kernel inside the same
+  wheel (`dazsubset._kernel`, 0.3). Python 3.12 or later, with NumPy,
+  pandas, statsmodels and `dazmodel` (`pedrobtz/py-dazmodel`, RFC 0090)
+  as dependencies; the kernel in C99 or Rust (Q2). MIT.
+- **Sources:** the package documentation of `mlxtend` 0.23.4
+  (`ExhaustiveFeatureSelector`) and the `abess` paper
+  ([arXiv:2110.09697](https://arxiv.org/abs/2110.09697)), read on
+  2026-12-16; the R packages in §3 from their reference manuals as known
+  on that date. The `dazflow` design and code on `main` at `d2ed727`
+  (§6, §7.3, §7.4, §7.6, §10.1, `src/dazflow/steps/build.py`) and the
+  `dazmodel` design (`py-dazmodel/.agents/design.md`, cited as "dazmodel
+  §n") were read on 2026-12-17. Every performance figure is a target,
+  not a measurement, unless it says it was measured.
+
+## 1. What dazsubset is
+
+`dazsubset` finds small, economically interpretable linear regressions
+for time series, 2 to 5 terms chosen from tens to a few hundred
+candidates, by searching subsets under rules the user declares. It
+writes its finalists as a `dazmodel` file, which serves both the review
+and production.
+
+It has three parts:
+
+1. **Search engines** behind one interface: a batched NumPy engine,
+   built from replaceable steps (§6), and a compiled kernel for speed.
+2. **Rules** for macro and risk modelling: required series, one form per
+   series, quotas by tag, correlation and VIF limits, expected signs
+   (§7).
+3. **Output as one `dazmodel` file** with a `set` block: the ranked
+   finalists for review, from which one model is selected or extracted,
+   unchanged, for production (§10).
+
+It also challenges a model already in production with a search around
+it (§9), and is meant to serve `dazflow` (RFC 0079) as a fast screen in
+its `build` step (§11).
+
+**Two regimes.** With one form per series, as `dazflow`'s `explore`
+leaves them, the space is about 100 candidates and C(100, 5) ≈ 7.5e7
+subsets. When the search chooses chains and lags jointly, 26 series × 3
+chains × 4 lags give 312 candidates, and even with one form per series
+k = 5 has 1.6e10 subsets (§6.4, §13). The design states both; the
+second needs the compiled engine and few declared variants.
+
+**Words.** A **series** is a column of the data (`gdp`). A **term** is a
+series through a chain and a lag, as `dazmodel` names it
+(`growth(gdp, lag=4)[t-2]`). The **candidates** are the terms the search
+may choose. A **model** is a set of terms with the constant and the fixed
+terms. A **family** is the set of series a model uses. A **finalist** is
+a model refitted and diagnosed in stage 2 (§8.2).
+
+## 2. Motivation
+
+In finance, econometrics and risk management the target model is rarely
+the most accurate one. It is a short equation a committee can read:
+default rates driven by unemployment and house prices, deposit outflows
+by the policy rate spread. Typical uses are stress-testing satellite
+models (CCAR, EBA and ICAAP-style scenario translation), IFRS 9 macro
+overlays, PPNR and deposit models, and factor attribution.
+
+These models share four requirements:
+
+- **Parsimony:** 2 to 5 terms, because each one must be defended to
+  validators and regulators.
+- **Economic sense:** signs must match theory, near-duplicate series
+  must not appear together, and some series are mandatory.
+- **Auditability:** every candidate considered, every rule applied and
+  every ranking criterion must be reproducible, and "why is this model
+  not in the list" must have an answer.
+- **Portability:** the chosen equation moves from the analyst's notebook
+  to a scenario engine, often a different system.
+
+Today practitioners write loops over `itertools.combinations` calling
+`statsmodels.OLS`, which is slow and hard to audit. R covers parts of
+this (`leaps`, `MuMIn::dredge`, `olsrr`) but has no constraint language
+either. Python's `mlxtend` refits an estimator with cross-validation per
+subset and is too slow for tens of millions of subsets. `abess` returns
+one best subset per size, without top-N lists or economic constraints.
+
+## 3. Prior art
+
+No existing package combines fast exhaustive search, top-N output,
+economic constraints and a portable model format.
+
+| Package | Language | Search | Top-N | Constraints | Model format |
+| --- | --- | --- | --- | --- | --- |
+| `leaps::regsubsets` | R | Exhaustive (branch-and-bound), forward, backward, sequential replacement | Yes (`nbest`) | Force in and force out only | R object |
+| `MuMIn::dredge` | R | All subsets of a global model | Yes, ranked by AICc, with model averaging | `subset=` expression, `fixed=` | R object |
+| `olsrr` | R | All possible, best subset, stepwise | Yes | None | R object |
+| `glmulti` | R | Exhaustive or genetic algorithm | Yes | Exclusions | R object |
+| `abess` | Python, R | Splicing best subset (C++) | No, one per size | Forced and group variables | sklearn estimator |
+| `mlxtend` | Python | Exhaustive and sequential, any sklearn estimator | Full score table | `fixed_features`, `feature_groups` | Python object |
+| `scikit-learn` | Python | Sequential selection, RFE, lasso path, OMP | No | None | pickle, ONNX |
+
+`MuMIn::dredge` is the closest in spirit; its `subset` argument is a
+precedent for the rules of §7.
+
+## 4. Scope
+
+### 4.1 Features by version
+
+| Feature | Section | 0.1 | 0.2 | 0.3 | Later |
+| --- | --- | :---: | :---: | :---: | :---: |
+| Candidates: per-series chains and lags, tags, signs, fixed terms | §7.1 | ✓ | | | |
+| One common sample, `space.sample_cost()` | §5.2 | ✓ | | | |
+| Naive engine from replaceable steps, pivot collinearity | §5.3, §6.1, §6.3 | ✓ | | | |
+| Rules `require`, `exclude`, `one_per_base`, `at_least`, `at_most`, `max_abs_corr`, `max_vif`, signs | §7.2 | ✓ | | | |
+| BIC and EBIC; families; reference rows | §8.1 | ✓ | | | |
+| Finalists refitted with HAC and written through `dm.from_statsmodels` | §10.1 | ✓ | | | |
+| Search id, attrition counts, `explain`, `res.save` with its sidecar | §10.3 | ✓ | | | |
+| Holdout scores, finalist diagnostics and finalist-only rules | §8.2 | | ✓ | | |
+| CV on the shortlist from block moments | §5.4 | | ✓ | | |
+| Search null, inclusion shares, tie groups | §8.3 | | ✓ | | |
+| `ds.replay` | §10.3 | | ✓ | | |
+| `challenge` (needs `dazmodel` challenge sets) | §9 | | ✓ | | |
+| Compiled kernel, threads, prefix pruning | §6.2 | | | ✓ | |
+| AICc; CV for every subset | §8.1, §5.4 | | | ✓ | |
+| The `dazflow` search plugin (`dazflow`'s decision, Q5) | §11 | | | | ✓ |
+| R bindings on the kernel (Q8) | | | | | ✓ |
+
+### 4.2 Non-goals
+
+- Cross-sectional data. 0.x is time series only: a frame indexed by
+  consecutive periods of frequency M, Q or Y, which `dazmodel` needs
+  for lags and difference chains (dazmodel §5.3).
+- GLMs, panel models, non-linear models and interactions, which
+  `dazmodel` scores later or not at all (dazmodel §4).
+- A lagged target among the candidates: `dazmodel` does not score a
+  model's own past predictions (dazmodel §8.1), so the target series is
+  refused as a candidate.
+- Automatic feature engineering beyond declared chains and lags.
+- Statistics builders for DuckDB, Spark or Polars. The data has about
+  100 rows; the gain of sufficient statistics is the cost per subset,
+  not per row. The caller converts to pandas.
+- A scikit-learn selector: an array has no periods, chains or lags.
+- Replacing expert judgement: the package produces a shortlist with
+  evidence, not a final model.
+- A model registry or approval workflow; the file is designed to sit in
+  one.
+
+## 5. Problem formulation
+
+Every OLS fit in the search depends on the data only through moments of
+the candidate columns, so stage 1 never touches the raw rows.
+
+### 5.1 Block moments
+
+Each candidate column and the transformed target are shifted by their
+full-sample mean and divided by their standard deviation, for numerical
+conditioning only: OLS with an intercept is invariant to both. The
+sample is cut into B contiguous blocks (one block per period by
+default). The augmented moments of a block b are `M_b = Z_bᵀ Z_b` with
+`Z = [1, X̃, ỹ]`: the count, the sums and the cross-products,
+(p + 2) × (p + 2). The moments of any union U of blocks are the sum of
+its `M_b`, which is `Z_Uᵀ Z_U`; the package keeps the standardised rows
+and forms `M_U` from them when a fold needs it, which at n ≈ 100 is
+cheaper than storing one matrix per period.
+
+For a set of rows with moments M and count n, the centred statistics are
+
+```text
+G = M_xx − m_x m_xᵀ / n,   c = M_xy − m_x m_y / n,   s = M_yy − m_y² / n
+```
+
+and the fit of a subset S with an intercept is
+
+```text
+β̂_S = G_SS⁻¹ c_S,   α̂ = (m_y − m_x,Sᵀ β̂_S) / n,   RSS_S = s − c_Sᵀ β̂_S
+```
+
+The full-sample search uses the sum of all blocks.
+
+- **Fixed terms** (§7.1) are partialled out of G, c and s by the Schur
+  complement of their block, the same algebra as the intercept
+  (Frisch–Waugh), so the engines never see them. They are not counted
+  in k.
+- **Standard errors** under homoskedasticity come from the same
+  quantities: `Var(β̂_S) = σ̂² G_SS⁻¹` with `σ̂² = RSS_S / (n − k − 1 −
+  f)`, f the number of fixed terms. HAC and other robust errors need the
+  residuals, so they are computed only for finalists (§8.2).
+
+### 5.2 The sample
+
+One G is a Gram matrix only if every column uses the same rows, so one
+search has one sample: the consecutive periods on which the target
+through its chain, every candidate through its chain and lag, and every
+fixed term are present, minus the holdout. An interior gap is an error
+naming the series and the period. Pairwise-complete moments are not an
+option: they are the moments of no data set, can be indefinite, and
+their "RSS" is no model's RSS. `dazflow` settled the same way (dazflow
+§7.4, "One sample").
+
+- `space.sample` gives the start, end and n.
+- `space.sample_cost()` lists, per series, the periods the common sample
+  loses to it (late start, longest chain, longest lag), so a short
+  series or a long lag is dropped knowingly.
+- **Holdout.** `holdout=h` (a number of periods, or a first period)
+  removes the last h periods from every statistic of stage 1, from the
+  folds and from the null. Stage 2 scores each finalist on them (§8.2).
+- The sample and the holdout are recorded in `set.search` and in each
+  model's `fit.sample`.
+- Crisis periods cannot be dropped, since `dazmodel` needs consecutive
+  periods; they are handled by dummy series declared as fixed terms.
+
+### 5.3 Collinearity
+
+With the columns scaled to unit variance, the Cholesky pivot of the j-th
+term added to a subset is `d_j = 1 − R²_j`, the share of its variance
+the terms before it leave unexplained. A subset, or in the compiled
+engine a prefix and its whole subtree, with `d_j < tol` (default 1e-8, a
+VIF of 1e8) is rejected as collinear rather than solved. The test costs
+nothing beyond the Cholesky step, so the O(k²) update of §6.2 stands.
+
+The default candidate space produces exact collinearity: `x[t]`,
+`x[t-1]` and `diff(x, lag=1)[t]` are linearly dependent. An LU solve
+returns arbitrary coefficients for that triple without an error, and
+sign rules would then act on noise; the pivot test refuses it. The naive
+engine applies the same test through a batched Cholesky, never `solve`
+on an untested matrix.
+
+The same pivot is the VIF of the added term, `1/d_j`, so `max_vif(v)`
+prunes a prefix with `d_j < 1/v` and checks the other terms' VIFs at the
+leaf. The pairwise correlation table that `max_abs_corr` reads is G / n
+itself.
+
+### 5.4 Cross-validation (0.2)
+
+A fold is a training set and a test set, each a union of blocks.
+`ds.blocked(K)` tests one of K contiguous stretches and trains on the
+others minus `gap` periods on each side; `ds.expanding(first=, step=)`
+trains on the blocks before each origin minus `gap` and tests the next
+period, as `dazflow`'s `select` scores (dazflow §7.6). The fit comes
+from the training set's own centred statistics (§5.1), never from a
+difference of moments centred once, which fits the training rows about
+a mean that includes the test rows. The test error is
+
+```text
+SSE = M_yy − 2 θᵀ M_zy + θᵀ M_zz θ,   θ = (α̂, β̂),
+```
+
+with the test set's moments. `gap` defaults to the periods the target's
+chain consumes, so no test target shares a level with a training
+target. The naive engine and a test that refits every fold in
+statsmodels are the oracle.
+
+Cross-validation multiplies the cost of stage 1 by the number of folds,
+so in 0.2 it is computed for the shortlist only, as a column (§8.1); CV
+for every subset waits for the compiled engine.
+
+## 6. Search engines
+
+The engines implement one interface: they take the moments, the
+candidate metadata and the rules, and return the same ranked subsets;
+they differ only in speed. Each returns its top N plus a margin, and
+the final order comes from one rescoring routine in Python, with ties
+within a relative 1e-10 broken by lexicographic index. Two engines may
+differ only when the N-th and (N+1)-th scores are within that
+tolerance, and the tests allow for it. The naive engine is the
+reference the compiled one is tested against.
+
+| Engine | Implementation | Enumeration | Cost per subset | Target, k = 5, one core | Role |
+| --- | --- | --- | --- | --- | --- |
+| `naive` | NumPy, batched Cholesky | Base first (§6.4), batches of 10^5 to 10^6 | O(k³) | ≥ 1 M subsets/s | Reference, custom steps (§6.3), no build step |
+| `compiled` | C or Rust kernel, multithreaded (0.3) | Depth-first prefix tree, incremental Cholesky | O(k²) amortised | ≥ 20 M subsets/s | Default once it exists |
+
+### 6.1 Naive engine
+
+The reference implementation is a few lines around one batched solve:
+
+```python
+def search_naive(G, c, s, k, top=50, batch=500_000, tol=1e-8):
+    best = TopN(top)
+    for idx in subsets(G.shape[0], k, batch):           # (B, k), built in NumPy
+        Gs = G[idx[:, :, None], idx[:, None, :]]        # (B, k, k), unit diagonal
+        cs = c[idx]                                     # (B, k)
+        L, ok = cholesky_checked(Gs, tol)               # ok: every pivot ≥ tol
+        beta = cholesky_solve(L[ok], cs[ok])
+        rss = s - np.einsum("bk,bk->b", beta, cs[ok])
+        best.push(idx[ok], rss, beta)
+    return best
+```
+
+Rules are applied as boolean masks on each batch. The engine is slow on
+deep rule sets because it cannot prune. Measured on 2026-12-17 with the
+design's first snippet, generating indices with
+`list(islice(combinations(...)))` ran at 0.47 to 0.75 M subsets/s for
+k = 5 to 3; the 1 M target needs index generation in NumPy.
+
+### 6.2 Compiled engine (0.3)
+
+The kernel walks a depth-first tree where each node adds one term to the
+current prefix. Each step appends one column to a Cholesky factor of
+`G_SS` in O(k²), so siblings share their prefix's work.
+
+- **Pruning:** structural rules and the pivot test (§5.3) are checked at
+  each node. A prefix that already violates one (two terms of one
+  series, a correlation or VIF above the limit, a collinear term) cuts
+  its whole subtree. Rules that need β (signs) or the full inverse
+  (other terms' VIFs) are evaluated only for leaves whose score beats
+  the heap's current N-th best, so the common path stays at the O(1)
+  RSS update.
+- **Top-N:** bounded heaps by family (§8.1).
+- **Parallelism:** root branches are split across threads with work
+  stealing. Results are merged and rescored (§6), so output does not
+  depend on thread count.
+- **Language:** a C99 kernel behind a stable C ABI is the most portable,
+  callable from Python (cffi), R (`.Call`) and Julia. A Rust kernel
+  through PyO3 and extendr gives the same reach with safer concurrency
+  (rayon). Recommendation: Rust with an `extern "C"` surface (Q2).
+- Where no wheel exists for a platform, the naive engine still works.
+
+### 6.3 Custom searches
+
+Added 2026-12-17: model developers want to try their own enumeration,
+fit, criterion or shortlist without writing a kernel, so the naive engine
+is made of five replaceable steps.
+
+Each batch of subsets passes through the same five steps:
+
+| Step | Default | Called as | Returns | Custom examples |
+| --- | --- | --- | --- | --- |
+| `enumerate` | `ds.steps.Combinations()` | `(ctx)` | iterator of index arrays, shape (B, k) | the neighbourhood of an incumbent (§9), a random sample of subsets |
+| `filter` | the rules (§7.2) | `(batch, ctx)` | boolean mask, shape (B,) | a house rule on pairs of series |
+| `fit` | `ds.steps.OLS()` | `(batch, ctx)` | `ds.Fitted(beta, rss, ginv=None)`: (B, k), (B,), optional (B, k, k) | ridge on `G_SS + λI`, weighted moments |
+| `score` | `ds.steps.EBIC(gamma=0.5)` | `(batch, ctx)` | score, shape (B,); lower is better | a penalty per tag, a criterion from fold moments |
+| `keep` | `ds.steps.Families(top, variants)` | `(batch, ctx)` | nothing; it accumulates | at most m families per series in the shortlist |
+
+A **batch** holds `idx` and `k`, then the fields each step fills in, in
+order: `mask`, `beta`, `rss`, `ginv`, `score`. Later steps see only the
+rows the filter kept. The **context** `ctx` is read-only: the moments
+(`G`, `c`, `s`, `n`, the blocks), the candidate metadata as arrays
+(series, chain, lag, tags, signs; §7.1), the subset size and a seeded
+`numpy.random.Generator`.
+
+A step is any callable with its step's signature. A plain function is
+the short form; subclassing the step's base class (`ds.steps.Enumerate`,
+`Filter`, `Fit`, `Score`, `Keep`) adds parameters, a name and
+`to_dict()`. A step that is not replaced keeps its default:
+
+```python
+import numpy as np
+import dazsubset as ds
+
+def tag_penalty(batch, ctx):                      # a function
+    return ds.steps.EBIC()(batch, ctx) + 2.0 * ctx.space.n_tags(batch.idx)
+
+class Ridge(ds.steps.Fit):                        # a subclass
+    def __init__(self, lam):
+        self.lam = lam
+
+    def __call__(self, batch, ctx):
+        Gs = ctx.G[batch.idx[:, :, None], batch.idx[:, None, :]]
+        Gs = Gs + self.lam * np.eye(batch.k)
+        cs = ctx.c[batch.idx]
+        beta = np.linalg.solve(Gs, cs[..., None])[..., 0]
+        return ds.Fitted(beta=beta, rss=ctx.s - np.einsum("bk,bk->b", beta, cs))
+
+engine = ds.engine.naive(fit=Ridge(0.1), score=tag_penalty)
+res = ds.search(space, df, k=(2, 4), rules=rules, engine=engine)
+```
+
+Rules for steps:
+
+- **The built-in engine is the defaults put together.**
+  `ds.engine.naive()` with no arguments is the reference engine of §6.1,
+  so a custom search differs from it only in the steps it replaces, and
+  the tests compare the two.
+- **Steps are vectorised and deterministic.** A step works on the whole
+  batch, and any randomness comes from `ctx.rng`, so a search reruns
+  from its seed. `keep` breaks ties as §6 does.
+- **Custom steps run in the naive engine only.** A custom step with
+  `engine="compiled"` is an error naming the step, never a silent
+  fallback: a Python callback from a threaded kernel at 20 M leaves per
+  second is not workable. `ds.custom(fn)` (§7.2) is a custom `filter`.
+- **Every step is recorded.** `set.search.steps` lists the five steps: a
+  built-in step by name and parameters, a custom one by `module:qualname`,
+  the SHA-256 of its source where `inspect` can read it, and its
+  `to_dict()` if it has one. A search with a custom step is marked
+  `"replayable": false`: `ds.replay` (§10.3) reruns it only where that
+  code imports, and says so.
+- **Custom steps change the screen, not the output.** Stage 2 and the
+  `dazmodel` file refit the finalists with statsmodels OLS (§10.1), so a
+  custom `fit` or `score` changes which models are shortlisted, not how
+  they are estimated or written (D21).
+
+### 6.4 The size of the search
+
+The space grows as the number of variants per series to the power k.
+With `one_per_base`, a family of k series has v^k members, v the
+variants per series, so the rule leaves most of the space: for 26 series
+× 12 variants (p = 312) it keeps 90%, 80% and 69% of the subsets at
+k = 3, 4 and 5 (computed 2026-12-17).
+
+- **Enumeration is base first.** The engines enumerate families of
+  series, then the variants inside each family. `one_per_base` and the
+  family heaps (§8.1) then cost nothing extra, and Q3 is settled (D18).
+- **Large spaces are refused by default.** `search` counts the subsets
+  the structural rules admit before it starts, and refuses a space above
+  1e9 subsets for the naive engine and 1e11 for the compiled one, naming
+  the count, unless `allow_large=True`.
+- **Guidance:** declare few variants. Each chain or lag per series
+  multiplies the space by its count to the power k; a lag window per
+  series (§7.1) is the cheapest cut.
+
+## 7. Candidates and rules
+
+Rules encode what makes a model economically defensible. Each one is
+declared once, applies at the earliest stage that can enforce it, and is
+recorded in the output.
+
+### 7.1 Candidates
+
+`ds.Candidates` is a declaration without data, so the same declaration
+is reused every quarter, stored in the file, and bound to a frame by
+`search(space, df)` or `challenge(incumbent, space, df)`:
+
+```python
+import dazsubset as ds
+
+space = ds.Candidates(
+    target="default_rate", target_chain="logit, diff(lag=1)",
+    chains={"rates": ["diff(lag=1)"], "hpi": ["growth(lag=4)"],
+            "*": ["", "diff(lag=1)"]},
+    lags={"hpi": range(0, 5), "*": range(0, 3)},
+    tags={"rates": ["policy_rate", "swap_10y"],
+          "housing": ["hpi", "mortgage_rate"]},
+    signs={"unemployment": 1, "hpi": -1},
+    fixed=["covid_2020q2", ds.trend(start="2005Q1")],
+    holdout=8,
+)
+```
+
+- **Target.** One target and one chain per search (D7), in `dazmodel`'s
+  text form; the chain must be one for which dazmodel §8.4 has a
+  correction. Comparing target transformations is a separate,
+  out-of-sample exercise on the level scale.
+- **Chains and lags** are mappings from a series or a tag to a list of
+  chains (each a `dazmodel` text form, `""` for none, or a `dm.Chain`)
+  and a range of lags, with `"*"` for every other series. The default is
+  no chain and lags 0 to 4. A candidate whose chain fails its domain on
+  the sample (dazmodel §6) is an error naming the series and the
+  period, never a silently dropped column.
+- **Fixed terms** are always in the model and never searched: the
+  constant, a `dazmodel` trend, and dummy series. They are partialled
+  out once (§5.1) and written as terms.
+- **Signs** are metadata, −1, 0 or 1 per series, as `dazflow`
+  (`SeriesMeta.expected_sign`) and `dazmodel`
+  (`inputs.<series>.expected_sign`) hold them, and are written to each
+  model's `inputs`. Every `dazmodel` operation increases with the
+  current value, so one sign per series holds across its chains and
+  under an increasing target chain. The test is `estimate × sign > 0`,
+  as `dazflow`'s (`build.py:505` to `513`); significance is a separate
+  rule. A level term in a model of a differenced target (an
+  error-correction term) can expect the opposite sign:
+  `ds.sign(series, sign, chain=...)` overrides one form.
+- **Term names** are `dazmodel`'s equation form, `growth(hpi, lag=4)[t-2]`,
+  with defaults left out and `const` for the constant (dazmodel §9,
+  `Model.equation`). Names are hashed into model ids, so the same
+  equation from `dazflow` and from `dazsubset` must be spelled the same
+  way; a public `dm.term_name(series, chain, lag)` is proposed to
+  `py-dazmodel` so every producer agrees (Q17).
+
+### 7.2 Rules
+
+| Rule | Example | Enforced at |
+| --- | --- | --- |
+| `require(series)` | At least one term of unemployment (exactly one under `one_per_base`) | Enumeration |
+| `require(term)` | `diff(unemployment, lag=1)[t]` itself | Enumeration (always in the prefix) |
+| `exclude(series or term)` | Drop a series with a known break | Candidate generation |
+| `one_per_base()` | At most one term of each series | Enumeration (§6.4) |
+| `at_least(m, tag= or of=)` | At least one rates term | Prefix pruning and final check |
+| `at_most(m, tag= or of=)` | At most 2 housing terms; `at_most(1, of=["gdp", "gdi"])` excludes the pair | Prefix pruning |
+| `max_abs_corr(r)` | No two terms with abs(corr) > 0.8 | Prefix pruning (G / n) |
+| `max_vif(v)` | Max VIF < 5 | Prefix pruning (pivot) and leaf (§5.3) |
+| Signs (§7.1) | Unemployment coefficient > 0 for default rates | Leaf |
+| `max_p(0.05)` (0.2) | Every searched term significant: two-sided normal p from the HAC covariance, as `dazflow` gates (`build.py:146`, `484`) | Finalists (§8.2) |
+| `sign_stable(window=)` (0.2) | Sign unchanged in rolling or expanding windows | Finalists (§8.2) |
+
+Sign rules **reject** models whose fitted sign is wrong; they do not
+impose sign-constrained estimation. Rejection is standard
+macro-modelling practice, and estimation with a coefficient held at zero
+would hide a wrong-signed relationship. A sign on a series that may enter
+the model more than once (no `one_per_base`) is refused in 0.1: the
+coefficients of `x[t]` and `x[t-1]` routinely alternate, and what theory
+constrains is their sum.
+
+```python
+rules = [
+    ds.require("unemployment"),
+    ds.one_per_base(),
+    ds.at_least(1, tag="rates"),
+    ds.at_most(2, tag="housing"),
+    ds.max_abs_corr(0.8),
+    ds.max_vif(5),
+]
+```
+
+Rules are pure data: each serialises to a small JSON object
+(`{"rule": "max_abs_corr", "value": 0.8}`), stored in `set.search`, so a
+search reruns from its file and its data (§10.3). `ds.custom(fn)` is the
+escape hatch: `fn(batch, ctx)` returns a boolean mask (§6.3), it runs in
+the naive engine only, and the search it is in is not replayable from
+the file alone.
+
+## 8. Evaluation, ranking and validation
+
+Evaluation runs in two stages: a cheap score on every subset from the
+moments, then a refit and diagnostics, on the raw rows, for the models
+the first stage keeps.
+
+### 8.1 Stage 1: scores for every subset
+
+| Criterion | Definition | Use |
+| --- | --- | --- |
+| BIC | statsmodels' definition from the Gaussian log-likelihood, K = k + 1 + f | Ranking across sizes |
+| EBIC | BIC + 2γ log τ_k | Ranking across sizes, counting the size of the search (default) |
+| AICc (0.3) | AIC + 2K(K + 1)/(n − K − 1), K = k + 2 + f (the intercept, the variance and the fixed terms) | Small samples |
+| CV RMSE (0.2) | §5.4, on the shortlist only | A column, not the ranking |
+
+- **EBIC's class size and γ.** τ_k is the number of subsets of k
+  searched terms that the structural rules (those that read no data:
+  `require`, `exclude`, `one_per_base`, quotas) admit, which the
+  enumeration counts anyway; Chen and Chen (2008) define τ as the size of
+  the class searched. Fixed and required terms are not chosen, so they
+  are not in k. γ defaults to 0.5 and is an argument,
+  `ds.ebic(gamma=0.5)`; γ = 0 is BIC. γ changes only comparisons across
+  sizes. At n = 80 and p = 312 an added term must cut the RSS by 5% at
+  γ = 0, 10 to 12% at 0.5 and 14 to 18% at 1. The file records γ, n and
+  τ_k for each k (Q12, settled).
+- **The reported values are statsmodels'.** `res.table()` shows AIC and
+  BIC as statsmodels computes them, so a reviewer who opens the refit's
+  `summary()` sees the same numbers. The ranking is unchanged by the
+  constant they add.
+- **Default ranking: EBIC.** CV RMSE over expanding one-step origins is
+  shown as a column for the shortlist from 0.2. The one-standard-error
+  rule is dropped: it chooses a size, not a ranking, and five dependent
+  folds on n = 80 do not estimate its standard error (D12, settles Q4).
+- **Families.** A model's family is its set of series. Lags of a macro
+  series are highly correlated, so a plain top N would be one model in
+  many lags. Stage 1 keeps the best `variants` (default 3) models of each
+  family, and the best `top` families (default 50) ranked by their best
+  member. The file's finalists are the best member of each of the top
+  families. The other kept variants are in the full list and are shown
+  per finalist as "also fits with".
+- **`top` counts families overall**, in the ranking criterion;
+  `res.by_size(k)` gives the list for one size.
+- **Reference rows.** `res.table()` carries, unranked, the model with
+  only the constant and the fixed terms, and the model with only the
+  fixed and required terms, as `dazflow` always fits its benchmarks
+  (`build.py:104`).
+
+### 8.2 Stage 2: finalists (0.2, refit in 0.1)
+
+Stage 2 walks the stage-1 list in rank order and refits each model on
+the raw rows (§10.1) until `top` models pass the finalist-only rules
+(§7.2) or the list ends. It reports how many it examined and why each
+failure failed; failed models stay visible with their reasons, as
+`dazflow` keeps every failed candidate with its gate (`build.py:211` to
+`231`). In 0.1 there are no finalist-only rules, so the finalists are
+the top families.
+
+Diagnostics, each a value with a pass or a flag:
+
+- HAC (Newey–West) and HC3 standard errors, t-statistics and p-values.
+- VIF and condition number.
+- Residual tests: Durbin–Watson, Ljung–Box, Breusch–Pagan, Jarque–Bera,
+  Ramsey RESET.
+- Residual stationarity: ADF and KPSS on each finalist's residuals. The
+  search crosses levels and differences with no notion of integration
+  order, and levels of I(1) series against a persistent target top an
+  RSS ranking; this flag is the guard, and per-series chains (§7.1) the
+  prevention.
+- Stability: coefficients in rolling and expanding windows, sign
+  changes, Chow or CUSUM break tests.
+- **Holdout** (§5.2): one-step errors on the model's scale, and the path
+  in levels from the end of the sample through `dazmodel`'s `predict`.
+- **Scenarios:** with `scenarios=` (as `dazmodel`'s `predict` takes
+  them), each finalist's projection per scenario, a flag when a more
+  severe scenario projects a milder path, and `dazmodel`'s out-of-range
+  notes. A model with the best EBIC whose adverse path falls below its
+  baseline is rejected in committee; `dazflow`'s `select` gates on the
+  same (dazflow §7.6).
+- **Effect sizes:** the move of the target, on the model's scale, for a
+  one-standard-deviation move of each term, which is the standardised β
+  times the target's standard deviation.
+
+**Serial correlation.** Finalists are OLS with HAC errors in 0.1; one
+that fails Ljung–Box is flagged. Refitting a flagged finalist with AR(1)
+errors once `dazmodel` scores them, or ranking under AR errors exactly
+(quasi-differenced moments on a grid of ρ), is Q15. `dazflow` falls back
+to ARIMAX(1,0,0) when OLS fails a check (`build.py:97` to `101`), so a
+screen by OLS alone differs from its build step (§11.3).
+
+### 8.3 Robustness of the search itself (0.2)
+
+- **Search null.** The search is rerun B times (default 99, seeded) on a
+  target simulated under "no candidate beyond the fixed and required
+  terms matters", keeping the target's own dynamics. The target is
+  regressed on the fixed and required terms; an AR(p) is fitted to the
+  residuals (p by AIC, at most 4 for quarterly and 12 for monthly data);
+  new residual series are simulated from it by resampling its
+  innovations (an AR sieve bootstrap) and added back to the fitted
+  values. `null="shift"` uses circular shifts of the residuals instead.
+  Each rerun applies the same rules and ranking. The output gives the
+  rank of the real best score among the null best scores, and the
+  number of models searched. Only c and s change between draws, so G
+  and every Cholesky prefix are reused. The null runs on sizes up to
+  `null_k` (default every size when the space has fewer than 1e9
+  subsets; otherwise the caller chooses). Shuffling y is not offered: on
+  unrelated AR(1) series with ρ = 0.9 an i.i.d. shuffle called 100% of
+  searches significant at a nominal 5%, and blocks of 4 called 81%,
+  against 7% for the sieve and 10% for the shift (simulated 2026-12-17,
+  n = 80, 30 candidates).
+- **Inclusion shares** across the kept families: the share containing
+  each series and, within a series, each term. **Akaike weights**
+  exp(−Δ/2) from the ranking criterion are reported as descriptive, since
+  the list is filtered and truncated. Model-averaged coefficients are not
+  offered: lists that mix chains and lags of a series would average
+  numbers on different scales.
+- **Tie groups.** Walking the ranked list, a model joins the current
+  group when its score is within the tolerance of the group's best
+  (default ΔEBIC ≤ 2, or the null-calibrated margin), else it starts a
+  new group. Groups are formed over families and written to
+  `set.entries[id].tie_group`.
+
+**Inference.** Reported p-values ignore the search; rules that filter on
+sign or significance make them more optimistic still. Every model
+written has `provenance.inference: "post_selection_naive"` (dazmodel
+§5.5). Sample splitting (later) selects on the first part of the sample
+and estimates and tests on the rest; on n = 80 it halves the estimation
+sample.
+
+## 9. Challenging a production model (0.2)
+
+A model in production is re-checked when new periods arrive: does it
+still hold, and is there a close variant that does better? Reviewers
+want challengers that keep most of the incumbent, not a search from
+scratch. A model that changes completely needs a full re-approval and a
+new economic story; replacing one term is a change that can be argued.
+
+### 9.1 Three questions, in order
+
+The incumbent is a `dazmodel` model (`dm.load(path).default`). "New
+periods" are those after its `fit.sample.end`, not after
+`state.origin`, since `dazmodel` re-anchors an approved model without
+changing its id (dazmodel §5.2); a model without `fit` needs `since=`.
+
+1. **Does the incumbent still hold as approved?** Its frozen
+   coefficients are scored on the new periods with the series' actual
+   values, in two ways: one-step errors on the model's scale, with
+   actual lagged levels and no anchoring, compared with the in-sample
+   residual standard deviation and used by the predictive Chow test
+   (with the refit's nonrobust covariance, the one its F reference
+   needs); and the path in levels that `dazmodel`'s `predict` gives,
+   which is what production produced. Two field names for these are
+   proposed to `py-dazmodel` (Q17), since dazmodel §5.7 has one `rmse`.
+2. **Does it hold re-estimated?** Three fits are compared: the approved
+   one; the same sample on the new data vintage (the revision effect);
+   and the extended sample (the new-data effect). Whether history was
+   revised comes from comparing `provenance.data` with the new frame's
+   fingerprint (§10.3); `dazmodel` refuses a `history` that disagrees
+   with `state.anchor`, so revised data is scored from the refits, not
+   through the approved model's anchor. Each coefficient's change is
+   `(β_new − β_old) / sqrt(se_old² − se_new²)` under nonrobust
+   covariance (the Hausman form for nested samples): divided by
+   `se_old` alone it has a standard deviation of about 0.22 when n goes
+   from 80 to 84, and would never flag (simulated 2026-12-17). Sign
+   flips, lost significance and recursive coefficients over the new
+   periods are reported too.
+3. **Is there a better neighbour?** The search runs over the incumbent's
+   neighbourhood (§9.2) on the extended sample, and challengers are ranked
+   against the refitted incumbent on the same sample, folds and criteria.
+
+Incumbents with a non-identity link or AR errors are refused. Fixed
+terms are carried over, and challengers inherit the target chain. Every
+incumbent term is added to the candidate space if it is missing, and
+listed in the result; a series missing from the new data is an error
+naming it.
+
+### 9.2 The neighbourhood
+
+For an incumbent set S0, a challenger S is at distance
+max(|S \ S0|, |S0 \ S|): adding, dropping or swapping one term is one
+change. Changing a term's lag or chain is a swap within its series, so
+it is covered when the candidate space holds the other lags and chains
+(§7.1) and `one_per_base` applies. `k=` bounds the size (adding two
+terms to k = 4 gives 6).
+
+| Change | Meaning | Count for k = 4, p = 100 |
+| --- | --- | ---: |
+| Keep | S0 refitted | 1 |
+| Drop | Remove one term | 4 |
+| Add | Add one candidate | 96 |
+| Swap | Replace one term by a candidate | 384 |
+| **At most one change** | | **485** |
+| **At most two changes** | | **51,227** |
+
+Both are small: the neighbourhood is enumerated directly (a custom
+`enumerate` step, §6.3, in the naive engine) and scored from the same
+moments as a full search. Every other rule still applies, so a swap that
+breaks a sign or the correlation limit is not a challenger. A `keep`
+list names incumbent terms that may not be dropped, such as one a
+regulator asked for.
+
+### 9.3 Ranking challengers
+
+- **Same footing.** The refitted incumbent and every challenger use the
+  extended sample, the same folds and the same criterion. The criterion
+  is BIC (γ = 0): the neighbourhood is small, and Kass and Raftery's
+  scale is stated for BIC differences.
+- **Incumbent advantage, calibrated.** The null model is the refitted
+  incumbent: targets are simulated from its fitted values plus resampled
+  residual dynamics (§8.3), and for each draw the best neighbour's gain
+  over the incumbent is recorded. A challenger replaces the incumbent
+  only when its gain exceeds the 95th percentile of those gains;
+  otherwise the incumbent stays, and the output says so (D13, settles
+  Q10). A fixed ΔBIC of 2 is the fallback when `null=None`, and a
+  Diebold–Mariano test is not used, since add and drop challengers are
+  nested in or nest the incumbent.
+- **Fewer changes first.** Among challengers within the margin of each
+  other, the one with fewer changes ranks first, and a swap within a
+  series before a swap across series.
+
+### 9.4 Output
+
+The result is a `dazmodel` file with `set.kind: "challenge"` and an
+`incumbent` block (dazmodel §5.7): the production model's id, its
+frozen out-of-time scores, its refit and its stability measures. The
+refitted incumbent is the first model, with `"changes": []`; every
+challenger's entry lists its `changes`, such as
+`{"op": "swap", "out": "growth(hpi, lag=4)[t-2]", "in": "diff(mortgage_rate, lag=1)[t-1]"}`.
+`dazsubset` writes `provenance.supersedes`, the incumbent's id, on every
+model of a challenge set when it creates it (annotations are not
+hashed), so the model a reviewer adopts carries its lineage.
+
+```python
+import dazmodel as dm
+import dazsubset as ds
+
+incumbent = dm.load("default_rate_v1.json").default
+ch = ds.challenge(incumbent, space, df_new, max_changes=1,
+                  keep=["unemployment"], rules=rules, seed=1)
+
+ch.out_of_time()      # question 1: frozen coefficients on the new periods
+ch.stability()        # question 2: approved, revised and extended fits
+ch.table()            # question 3: challengers, their changes, the margin
+ch.save("default_rate_review_2026Q4.json")
+```
+
+## 10. Output: one `dazmodel` file
+
+The model format has its own package, `dazmodel`, so that `dazflow` can
+write and score models without depending on a package with a compiled
+kernel, and so the format's releases do not follow the search's.
+`dazsubset` adds nothing to the format; a field it needs is proposed in
+`py-dazmodel`.
+
+### 10.1 How a finalist becomes a model
+
+Stage 1 chooses subsets; it never supplies numbers to a file. Each
+finalist is refitted from the raw rows by `statsmodels.OLS` on the
+unstandardised candidate columns, built with `dazmodel`'s chains and the
+term's lag, on the common sample with the holdout excluded (D9), with
+`cov_type="HAC"` and `maxlags = floor(4 (n/100)^(2/9))`, `dazflow`'s
+default (`_builtin.py:205` to `206`; configurable and recorded). It is
+exported with `dm.from_statsmodels(res, name=, data=, target=, terms=)`,
+which refuses the export unless the document reproduces the fit to
+1e-10, and fills `state`, `inputs.range`, `checks`, the correction of the
+target's chain and the anchoring (dazmodel §10.1). `dazsubset` then sets
+`inputs.<series>.expected_sign`, `fit` (its scores and diagnostics) and
+`provenance`.
+
+- The refit's RSS must equal the stage-1 RSS to a relative 1e-8, or the
+  search fails with both values: a standing check of the engines against
+  statsmodels.
+- The covariance is HAC from 0.1, so the reported t-statistics and the
+  stored matrix agree and a model's id does not change between versions
+  (`spec.uncertainty` is hashed, dazmodel §5.3).
+- The anchoring is the adapter's, `{"rule": "decay", "decay": 0.5}`, in
+  0.1 (D8).
+- Writing a refit on a longer sample is an explicit step,
+  `ds.refit(model, df)`, recorded separately with
+  `provenance.supersedes`; it changes the id and is not the equation the
+  evidence is about.
+
+### 10.2 The file
+
+One file per search, with `set.kind: "search"`, which `dazmodel` 0.1
+already accepts (dazmodel §5.6):
+
+- **`models`:** the finalists in rank order, default 5 (`n=` at
+  `res.save`, at most `dazmodel`'s 1,000 models and 64 MiB per file,
+  dazmodel §7.3). Each is named `<target>-<rank>` (`default_rate-1`);
+  the reviewer renames at extraction.
+- **`entries`:** `rank` and `tie_group` for every model, singletons
+  included; `changes` only in challenge sets.
+- **`search`** (hashed into the set id): the search id, the candidates
+  declaration, the rules, the five steps (§6.3), k, the ranking and its
+  parameters, the sample and holdout, the seed, the null settings and
+  result, the attrition counts (§10.3), inclusion shares, and the
+  SHA-256 of the sidecar.
+- **An unhashed key of `set`** (`set.run`): everything that depends on
+  the machine or on timing: versions of `dazsubset`, `dazmodel`, NumPy
+  and statsmodels, the engine, threads, seconds and evaluated-node
+  counts.
+- Every model has `provenance.producer`, `provenance.search` (the search
+  id), `provenance.data` (the fingerprint) and `provenance.inference`.
+
+A reviewer records the choice with `ms.select(...)`; the selected file
+is deployable as it stands, and `m.save` extracts one model, id
+included, for production (dazmodel §5.6).
+
+### 10.3 Audit trail
+
+- **Search id.** `"sha256:"` plus the hash of `dm.canonical` of the
+  search's inputs: the data fingerprint, target and chain, candidates,
+  fixed terms, rules, steps, k, ranking, sample, holdout, seed and null
+  settings. It is the same on every machine, unlike the set id, which
+  hashes estimates.
+- **Data fingerprint.** `dazsubset.frame/1:` plus the hash of
+  `dm.canonical` of `{"format", "periods", "columns": {name: [values or
+  null]}}` for the columns the search reads. The `dazflow` plugin passes
+  `Dataset.fingerprint()` through instead (dazflow §5.1.1).
+- **Rerun contract.** A rerun on the same data gives the same ranked
+  subsets and estimates to a relative 1e-9; model ids are not promised,
+  since statsmodels' fits differ across machines by about 1e-10 (dazflow
+  D47). `ds.replay(path, df)` checks the fingerprint, reruns and reports
+  the differences, as `dazflow`'s replay does (dazflow §10.1).
+- **Attrition.** `set.search.counts`, per size: subsets admitted by the
+  structural rules, rejected by each rule, rejected as collinear,
+  scored, kept. `res.explain(terms)` fits that one model and gives its
+  score, its rank if it was scored, and the first rule that rejects it:
+  the answer to "why is this model not in the list".
+- **The sidecar.** `res.save(path)` writes the file and
+  `<stem>.results.jsonl` (Parquet when pyarrow is installed) with the
+  full kept list, and stores the sidecar's SHA-256 in `set.search`, since
+  `set.full_results` is not hashed and the list could otherwise be
+  altered or lost unnoticed.
+
+## 11. Integration with `dazflow`
+
+`dazsubset` stays a separate package that `dazflow` can call. It is not
+merged into `dazflow`.
+
+### 11.1 What `dazflow` does today
+
+`dazflow` 0.1.0 was released on 2026-11-26. Its `build` step (its design
+§7.4, D39) lists every set of 1 to `max_size` drivers (default 2)
+without an excluded pair, and fits every set through statsmodels: OLS
+with HAC errors first and ARIMAX(1,0,0) when OLS fails a check
+(`build.py:629` to `636`). Signs, significance and VIF are checked after
+fitting; nothing is pruned. `select` (§7.6) then refits every candidate
+at each rolling origin and keeps the indistinguishable best with arch's
+model confidence set.
+
+That is right for tens of candidates. `explore` (§7.3) has already fixed
+one lag and one chain per driver and dropped the drivers that fail
+alone. With 30 kept drivers and `max_size: 4`, `build` would fit 31,930
+sets, and `select` would refit each at about 40 origins: some 1.3
+million statsmodels fits.
+
+### 11.2 Why not inside `dazflow`
+
+- `dazflow` is a pure-Python wheel; the kernel would bring native builds
+  and per-platform wheels.
+- `dazflow`'s design §1 has the statistics come from established
+  packages, and `dazflow` add the workflow, records and documents. A fast
+  subset search is one of those packages.
+- `dazsubset` is useful without `dazflow`: in notebooks, for other
+  teams, and through R bindings (Q8).
+
+### 11.3 How they fit
+
+| `dazsubset` | `dazflow` |
+| --- | --- |
+| Stage 1: every subset scored from moments; top families kept | Missing; added by this integration |
+| Stage 2: refit and finalist diagnostics | `build`'s forms and checks |
+| Ranking and robustness | `select`'s rolling-origin scores and confidence set |
+| A `dazmodel` file for review | `build`'s and `select`'s tables and document |
+
+1. **A search component in `build`.** A search is not one of `dazflow`'s
+   component kinds (dazflow §6), so this needs a new protocol there, and
+   `BuildConfig.search`, a `Literal` today (`build.py:127`), becomes a
+   registry key. A plugin, or a `dazflow[search]` extra, then adds
+   `search: dazsubset`. It screens the whole space and returns the top
+   driver sets, default 50; `build` fits only those. The plugin converts
+   at the boundary, so no `dazsubset` object crosses a step boundary.
+2. **The screen differs from today's build.** A set whose OLS sign or
+   significance fails can pass `build` with AR errors, so a screen that
+   applies `expected_signs` by OLS drops sets `build` would keep. The
+   plugin defaults to ranking only, with signs as an option whose loss is
+   documented. Its trend terms depend on the set (`build.py:626` to
+   `628`), so the screen needs fixed terms (§7.1) to fit the same design.
+3. **Configuration maps onto rules.** `exclusions` become
+   `at_most(1, of=[a, b])` rules.
+4. **Joint lags (Q6).** `explore` picks each driver's lag alone.
+   `dazsubset` could take lags 0 to `max_lag` per driver with
+   `one_per_base` and choose them jointly. That is larger than what
+   `explore` passes on: a candidate's id in `dazflow` is
+   `<form>:<drivers>` (`build.py:630`) and `BuildResult.lags` holds one
+   lag per driver, so two sets differing only in a lag would share an id.
+5. **Select's evidence.** After a full-sample screen, `select`'s
+   rolling-origin errors are computed on periods the screen already used
+   and flatter the survivors. The plugin screens on the sample before
+   `select`'s first origin, or the document states that selection
+   preceded evaluation.
+6. **Periodic reviews.** A challenge (§9) maps onto a `dazflow` run that
+   starts from the production model: `build` takes `incumbent:` (a
+   `dazmodel` file) and `search: near` with `max_changes`. Where the
+   incumbent comes from (`previous:`, model versions) is Q9.
+
+The chosen model leaves `dazflow` as a `dazmodel` file (dazmodel §10.3),
+so `dazflow` needs `dazsubset` only for searching. Each of these is a
+decision for `dazflow`'s design (Q5).
+
+## 12. Python API sketch
+
+One entry point runs the search; the result writes a `dazmodel` file and
+converts to familiar types.
+
+```python
+import dazmodel as dm
+import dazsubset as ds
+
+space = ds.Candidates(target="default_rate", target_chain="logit, diff(lag=1)",
+                      chains={"*": ["", "growth(lag=4)"]}, lags={"*": range(5)},
+                      tags={"rates": ["policy_rate", "swap_10y"]},
+                      signs={"unemployment": 1}, holdout=8)
+
+res = ds.search(
+    space, df,
+    k=(1, 4),               # searched terms; fixed terms are extra
+    rules=[ds.require("unemployment"), ds.one_per_base(), ds.max_abs_corr(0.8)],
+    rank="ebic",            # or ds.ebic(gamma=0.5), "bic"
+    top=50,                 # families kept, refitted and diagnosed
+    variants=3,             # members kept per family
+    engine="naive",         # "naive" | "compiled" | ds.engine.naive(...)
+    seed=1,
+)
+
+res.table()                         # rank, terms, scores, flags, reference rows
+res.by_size(3)                      # the list for one size
+res.explain(["diff(unemployment, lag=1)[t]", "policy_rate[t-1]"])
+res.attrition()                     # per rule and size
+res[0].to_statsmodels().summary()   # the rank-1 finalist's refit
+res.compare(res[0], res[1])         # side by side
+res.save("default_rate_search.json", n=5)     # the file and its sidecar
+
+ms = dm.load("default_rate_search.json")
+ms = ms.select("default_rate-1", reviewer="pb", reason="signs as expected")
+ms.default.save("default_rate_v1.json")        # extract the reviewed model
+```
+
+`res` is a sequence of finalists in rank order: `res[0]` has rank 1, and
+`Finalist.rank` is the 1-based rank `dazmodel` writes. `res.to_modelset(n=5)`
+returns the `dm.ModelSet` that `save` writes. A long search reports
+progress through `progress=` (a callable, or `True` for a bar), and
+Ctrl-C stops it at the next batch, leaving a result marked incomplete
+that cannot be saved.
+
+Lower-level pieces are public for other front ends:
+
+```python
+mom = ds.moments(space, df)                      # block moments and metadata
+top = ds.engine.naive()(mom, k=4, rules=rules, top=100)
+```
+
+Scoring is `dazmodel`'s (dazmodel §8, §9):
+
+```python
+m = dm.load("default_rate_v1.json").default
+m.predict(scenarios)                      # mean and intervals, in levels
+```
+
+## 13. Architecture and performance targets
+
+The data is read twice at most: once to build the moments, and once
+more to refit the finalists. Everything in between works on matrices of
+size p × p.
+
+```mermaid
+flowchart TD
+    A["A pandas frame indexed by period"] --> B
+    B["Candidates<br/>chains, lags, fixed terms; one common sample"] --> C
+    C["Block moments<br/>once, plus folds from blocks"] --> D
+    D["Search engine<br/>naive or compiled; rules and pivot prune"] --> E
+    E["Stage 1 ranking<br/>EBIC by default; top families kept"] --> F
+    F["Stage 2 finalists<br/>statsmodels refit, HAC, diagnostics, holdout"] --> G
+    G["dazmodel file, set.kind search<br/>finalists with the search, reviewed"] -->|"select, or extract"| H
+    H["The production model<br/>scored by dazmodel"]
+    B -. "raw rows, finalists only" .-> F
+```
+
+The search engine is the only compiled part. Candidate building,
+ranking and diagnostics are Python on top of NumPy and statsmodels; the
+file is written through `dazmodel`.
+
+Package layout:
+
+- `dazsubset` (Python): candidates, moments, rules, steps, search
+  orchestration, refits and diagnostics, writing the file through
+  `dazmodel`.
+- `dazsubset._kernel` (compiled, inside the same wheel, 0.3):
+  enumeration, Cholesky updates, pruning, family heaps, threads.
+- `dazmodel` (a separate pure-Python package): the file and scoring.
+
+Targets at the throughput of §6 (1 M subsets/s naive, 20 M subsets/s
+compiled per core), before rules:
+
+| Space | k | Subsets | Naive, 1 core | Compiled, 1 core | Compiled, 8 cores |
+| --- | --- | ---: | ---: | ---: | ---: |
+| p = 100 | 3 | 161,700 | 0.2 s | < 0.1 s | < 0.1 s |
+| p = 100 | 4 | 3,921,225 | 4 s | 0.2 s | < 0.1 s |
+| p = 100 | 5 | 75,287,520 | 75 s | 4 s | 0.5 s |
+| 26 series × 12 variants, `one_per_base` | 3 | 4.5e6 | 4.5 s | 0.2 s | < 0.1 s |
+| 26 series × 12 variants, `one_per_base` | 4 | 3.1e8 | 5 min | 16 s | 2 s |
+| 26 series × 12 variants, `one_per_base` | 5 | 1.6e10 | refused (§6.4) | 14 min | 1.7 min |
+
+Rules other than `one_per_base` cut these numbers by a factor that
+depends on the data. Memory is small: the moments for 312 candidates are
+about 0.8 MB, plus one matrix per fold in use, formed from the rows
+(§5.1). The search null multiplies the stage-1 cost by B (§8.3), so
+`null_k` bounds it.
+
+## 14. Alternatives and open questions
+
+### 14.1 Alternatives considered
+
+- **Lasso or elastic net only.** Fast and well supported, but it returns
+  a path rather than a ranked shortlist, cannot express sign or
+  one-per-base rules naturally, and its selections are unstable with
+  correlated macro series. Kept as a comparison method (later), not as
+  the engine.
+- **Branch and bound (Furnival–Wilson).** Exact and fast when n > p + 1
+  and G is non-singular. Rejected: with lagged and transformed
+  candidates p exceeds n and G is singular, so the bound (the RSS of the
+  largest superset) is 0 and nothing is pruned; `leaps` itself needs
+  n > p. Reconsidered only with a bound that respects the size limit
+  (D5).
+- **Mixed-integer optimisation (Bertsimas et al.).** Exact with
+  constraints, but needs a MIP solver and returns one optimum, not a
+  top-N. A possible later backend through HiGHS for k above 10.
+- **Extending `abess` or `mlxtend`.** `abess` has no top-N or rule
+  hooks; `mlxtend` refits an estimator per subset and cannot use
+  sufficient statistics. A new package is simpler than retrofitting
+  either.
+- **Merging into `dazflow`.** Rejected in §11.2.
+- **Keeping the model format in this package.** The first draft did;
+  dazmodel §14 explains why it moved.
+- **Cut from the first draft:** statistics builders for DuckDB, Spark and
+  Polars, a scikit-learn selector, a Numba tier, the revolving-door
+  (Gray code) order, model-averaged coefficients, the hierarchy rule for
+  interactions (no interactions are built, and `dazmodel` scores them
+  later), and the one-standard-error rule (D20).
+
+### 14.2 Open questions
+
+Settled questions keep their numbers and point to their decision.
+
+1. **Q1, name:** settled, D1.
+2. **Q2, kernel language:** C99 with a C ABI, or Rust behind an
+   `extern "C"` surface. Rust is preferred for safe parallelism and
+   shared R bindings; C is simpler to vendor. Needed before 0.3.
+3. **Q3, enumeration order:** settled, D18.
+4. **Q4, default ranking:** settled, D12.
+5. **Q5, the `dazflow` plugin:** a search registry in `dazflow`'s
+   `build` with `dazsubset` as a plugin, or a built-in naive search
+   first (§11.3). A decision for `dazflow`'s design, now that its 0.1.0
+   is out.
+6. **Q6, joint lags:** whether `dazflow`'s `explore` should hand over
+   every lag up to `max_lag` and let the search choose, which changes
+   `dazflow`'s candidate ids and its common sample (§11.3, item 4).
+7. **Q7, the format's open points:** closed; `dazmodel`'s D3, D5 and D6
+   are settled there.
+8. **Q8, R front end:** an R package on the same kernel, given the
+   overlap with `leaps` and `MuMIn` users.
+9. **Q9, reviews in `dazflow`:** whether a challenge is a `build`
+   setting (§11.3, item 6) or its own step, and where the incumbent is
+   read from.
+10. **Q10, the incumbent's margin:** settled, D13.
+11. **Q11, a custom fit in the output:** settled, D21.
+12. **Q12, EBIC's γ:** settled, D24. γ defaults to 0.5. Chen and Chen
+    (2008, Theorem 1) prove EBIC consistent for p = O(n^κ) when
+    γ > 1 − 1/(2κ), with independent Gaussian errors and a fixed true
+    model. Their §5 offers γ = 1 − log n/(2 log p), 0.62 for p = 312 and
+    n = 80. The default does not use it: the result is asymptotic, the
+    plug-in moves with the number of declared variants, and from 0.5 to
+    0.62 the penalty per term rises by 0.9 to 1.4, less than the tie
+    tolerance. With persistent series no γ protects: for ρ = 0.9,
+    n = 80 and 312 lagged candidates, the best noise term beat the
+    constant-only model in every draw at γ = 1 (simulated 2026-12-17).
+    The null-calibrated margin (§8.3) answers that.
+13. **Q13, the reviewer's document:** (a) tables only (`res.table()`,
+    `res.diagnostics()`, `res.attrition()`), which `dazflow` renders;
+    (b) `res.report(path)` writing one self-contained HTML or Markdown
+    page: each finalist's equation, coefficients with HAC errors, effect
+    sizes, the rules it passed, its diagnostics, actual against fitted,
+    its family's alternatives and its scenario paths; the search's
+    candidates, rules, attrition and null. Recommendation: (a) in 0.1,
+    (b) in 0.2, since a reviewer working alone in a notebook is §11.2's
+    stated audience.
+14. **Q14, several targets:** PD by portfolio shares its candidates, so
+    G is the same and only c and s change per target. (a) One search per
+    target, the caller loops; (b) `ds.search(space, df, targets=[...])`
+    sharing G and returning one file per target. Recommendation: (a) in
+    0.1, with the moments built so that (b) only adds columns; the common
+    sample must then be common to the targets too.
+15. **Q15, AR errors:** (b) stage 2 refits a finalist that fails
+    Ljung–Box with AR(1) errors (statsmodels) and writes `errors` once
+    `dazmodel` scores them; ranks stay OLS. (c) Rank under AR(1) errors
+    exactly: for a fixed ρ, GLS is OLS on quasi-differences, whose
+    moments are `G₀₀ − ρ(G₀₁ + G₁₀) + ρ²G₁₁` with one more lag-1
+    cross-moment matrix, so a grid of ρ costs a few searches.
+    Recommendation: (b) with `dazmodel`'s AR errors, (c) kept as
+    possible.
+16. **Q16, spaces too large to enumerate:** a labelled heuristic (best
+    variant per series, then swaps) whose result is marked
+    `"exhaustive": false`, or only the refusal of §6.4.
+17. **Q17, proposals to `py-dazmodel`:** a public
+    `dm.term_name(series, chain, lag)` so every producer spells terms
+    alike (§7.1); and two out-of-time fields for challenge sets, one-step
+    errors on the model's scale and the level path (§9.1).
+
+## 15. Decisions
+
+Each decision has its date and, where it came from the review of
+2026-12-17, the finding.
+
+- **D1 (2026-12-16), name:** `dazsubset`, following the portfolio's
+  `daz` Python packages (`dazapiz`, `dazdiff`, `dazflow`, `dazmodel`).
+- **D2 (2026-12-17, R23), time series only** in 0.x, on a frame of
+  consecutive periods (§4.2).
+- **D3 (2026-12-17, R1), block moments:** cross-validation recentres
+  each fold from per-block counts and sums (§5.4); downdating moments
+  centred once fits the training rows about the wrong mean (a test RMSE
+  of 0.4572 against the true 0.4673 in the review's experiment).
+- **D4 (2026-12-17, R5), collinearity by pivot,** tolerance 1e-8, with
+  `max_vif` pruning at the prefix (§5.3); engines agree to a stated
+  tolerance, not bit for bit (§6).
+- **D5 (2026-12-17, R4), no branch-and-bound engine** (§14.1).
+- **D6 (2026-12-17, R2), the output:** finalists refitted by statsmodels
+  OLS with HAC and `dazflow`'s lag rule, exported through
+  `dm.from_statsmodels`, with the RSS checked against stage 1 (§10.1).
+- **D7 (2026-12-17, R2), one target chain per search** (§7.1).
+- **D8 (2026-12-17, R2), anchoring:** the adapter's default in 0.1.
+- **D9 (2026-12-17, R7), one common sample and a holdout;** the fit
+  written is the common-sample fit with the holdout excluded, and a
+  longer refit is the explicit `ds.refit` (§5.2, §10.1).
+- **D10 (2026-12-17, R8), families,** with `variants` per family
+  (§8.1).
+- **D11 (2026-12-17, R9), criteria** as §8.1 defines them: statsmodels'
+  AIC and BIC, τ_k from the structural rules, K for AICc, `top`
+  overall, reference rows.
+- **D12 (2026-12-17, R9), ranking:** EBIC; CV a column on the shortlist;
+  no one-standard-error rule. Settles Q4.
+- **D13 (2026-12-17, R3, R10), nulls:** an AR sieve bootstrap by
+  default, circular shifts as the option, no shuffle; the challenge null
+  is the refitted incumbent and its margin the 95th percentile of the
+  best neighbour's chance gain. Settles Q10.
+- **D14 (2026-12-17, R13), signs** as −1, 0, 1 per series with a
+  per-chain override; refused on a series that may enter twice (§7.1,
+  §7.2).
+- **D15 (2026-12-17, R17), names:** terms in `dazmodel`'s equation form,
+  models `<target>-<rank>` (§7.1, §10.2).
+- **D16 (2026-12-17, R19), `Candidates` holds no data;** data is passed
+  once to `search` or `challenge` (§7.1).
+- **D17 (2026-12-17, R14), audit trail:** search id, fingerprint,
+  attrition counts, `explain`, the hashed sidecar, the rerun contract
+  and `replay` (§10.3).
+- **D18 (2026-12-17, R6), base-first enumeration** and the refusal of
+  large spaces (§6.4). Settles Q3.
+- **D19 (2026-12-17, R11), serial correlation and non-stationarity:**
+  HAC and flags in 0.1 (Ljung–Box, ADF, KPSS), no lagged target, AR
+  errors open (Q15).
+- **D20 (2026-12-17, R19, R24), cuts** listed in §14.1.
+- **D21 (2026-12-17), custom steps** for the naive engine (§6.3); they
+  change the shortlist, not the refit or the file. Settles Q11.
+- **D22 (2026-12-17, R10), challenge statistics:** new periods from
+  `fit.sample.end`, three fits, two out-of-time scales, the Hausman form
+  for coefficient changes, the refit's nonrobust covariance for the
+  predictive Chow test (§9.1).
+- **D23 (2026-12-17, R23), packaging:** Python 3.12 or later, as the
+  sibling packages; statsmodels and pandas are hard dependencies; the
+  kernel ships inside the wheel, and the naive engine works without it.
+- **D24 (2026-12-17, Q12), EBIC's γ:** 0.5, fixed and settable, not a
+  plug-in from p and n; γ, n and τ_k are recorded in the file. Chen and
+  Chen's bound is asymptotic and assumes independent errors, and the
+  plug-in would move with the declared variants (§8.1, §14.2).
+
+## 16. Roadmap
+
+The order of work, with exit criteria and CI tiers, is in
+[roadmap.md](roadmap.md); what each version holds is §4.1.
