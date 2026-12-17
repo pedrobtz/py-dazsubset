@@ -48,6 +48,11 @@ apply and are not imported.
 
 ## Current state
 
+Stage 10 (#15, 2026-12-17): full CI, green on every leg of the full
+profile; the coverage floor, 99%, set in the quick and full test jobs
+(`--cov-fail-under`); and #28: the refit's RSS check allows the
+rounding the stage-1 RSS carries on its own scale,
+`max(1e-8 RSS, 1e-13 TSS (1 + ‖b‖₁)²)` (D36).
 Stage 9 (#14, 2026-12-17): assurance, no new feature. Mutation testing
 with mutmut on the moments, the fits and their pivot test, the rules and
 the criteria (`.github/workflows/mutation.yml`, `[tool.mutmut]`), its
@@ -104,7 +109,7 @@ move the pin, edit its `rev` and run `uv lock`.
 ```sh
 uv sync                                  # the package, its dependencies and the dev group
 uv run pytest                            # random order (pytest-randomly prints the seed)
-uv run pytest -n auto --cov=dazsubset    # what CI's quick profile runs
+uv run pytest -n auto --cov=dazsubset --cov-fail-under=99   # what CI's quick profile runs
 HYPOTHESIS_PROFILE=full uv run pytest    # ten times the hypothesis examples
 uv run ruff check .
 uv run ruff format --check .             # `uv run ruff format .` to apply
@@ -128,7 +133,8 @@ backend is hatchling while the package is pure Python; it changes when
 the compiled engine is planned (Q2).
 
 CI is `.github/workflows/ci.yml`, adapted from `py-dazmodel`'s: the
-`quick` profile (ruff and pytest with coverage on Ubuntu, Python 3.13)
+`quick` profile (ruff and pytest with coverage, at least 99%, on Ubuntu,
+Python 3.13)
 on pull requests, the `full` profile (Ubuntu and Windows × 3.12 to 3.14,
 macOS × 3.12 and 3.14, lowest direct dependencies, sdist and wheel with
 `twine check`) on pushes to `main`, on dispatch and on pull requests
@@ -218,7 +224,7 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   refit of each entry (statsmodels OLS of the bound `y` on `const`, `F`
   and the subset's columns, HAC with `newey_west(n)` lags by default),
   `check_rss` against `stage1_rss` (the OLS fit from the moments, whatever
-  the fit step), and the export by `dm.from_statsmodels` with
+  the fit step) with `rounding_scale` (D36), and the export by `dm.from_statsmodels` with
   `expected_sign`, `fit.score` and `provenance`; `Finalist` holds the
   results and the model (`to_dazmodel(name=, provenance=)` rebuilds it
   through `Model.from_dict`).
@@ -257,7 +263,9 @@ All are fixed by the design; each breaks a promise the package makes.
   Subtracting a fold from moments centred once fits the wrong model.
 - **Stage 1 never supplies numbers to the file.** Finalists are refitted
   by statsmodels OLS with HAC and written through `dm.from_statsmodels`;
-  the refit's RSS must match stage 1 to a relative 1e-8 (§10.1). A
+  the refit's RSS must match stage 1 to a relative 1e-8, or to
+  `1e-13 TSS (1 + ‖b‖₁)²`, the moments' own rounding, when that is
+  larger (§10.1, D36). A
   custom `fit` or `score` changes the shortlist only. The one change to
   statsmodels' numbers is the covariance, written `(C + Cᵀ)/2` (D35),
   since its HAC sandwich can miss `dazmodel`'s 1e-10 symmetry.

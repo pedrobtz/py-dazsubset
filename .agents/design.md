@@ -1214,7 +1214,8 @@ target's chain and the anchoring (dazmodel §10.1). `dazsubset` then sets
 `inputs.<series>.expected_sign`, `fit` (its scores and diagnostics) and
 `provenance`.
 
-- The refit's RSS must equal the stage-1 RSS to a relative 1e-8, or the
+- The refit's RSS must equal the stage-1 RSS to a relative 1e-8, or to
+  the rounding the stage-1 RSS carries when that is larger (D36), or the
   search fails with both values: a standing check of the engines against
   statsmodels.
 - The covariance is HAC from 0.1, so the reported t-statistics and the
@@ -1260,7 +1261,8 @@ Settled 2026-12-17 (Stage 6), where this section left the API open:
   check below holds. Tests compare a refit with the fit from the moments
   on its RSS only, and its coefficients with statsmodels fitted on the
   same raw columns.
-- **The RSS check** passes when `|RSS_refit − RSS_1| ≤ 1e-8 RSS_1`, at
+- **The RSS check** passes when `|RSS_refit − RSS_1| ≤ 1e-8 RSS_1`
+  (amended by D36: `≤ max(1e-8 RSS_1, 1e-13 TSS (1 + ‖b‖₁)²)`), at
   equality too, as the rules' thresholds (D29); RSS_1 is the OLS fit of
   the subset from the moments (`Moments.fit`), whatever the fit step: a
   custom fit changes the shortlist only (D21), and its RSS is not
@@ -1939,6 +1941,30 @@ Each decision has its date and, where it came from the review of
   `dazmodel`'s 1e-10 (dazmodel §5.3) and failed about one search in 300;
   `from_statsmodels` offers no route after the fit, and the adapter
   doing it is proposed under Q17.
+- **D36 (2026-12-17, #28), the RSS check allows the moments' rounding:**
+  the refit's RSS must equal the stage-1 RSS to
+  `max(1e-8 RSS_1, 1e-13 TSS (1 + ‖b‖₁)²)`, TSS being `n s_y²`, the
+  target's total sum of squares on the sample, and `b` the fit's fixed
+  and searched coefficients standardised, `coef_j s_j / s_y`
+  (`_refit.rounding_scale`); at equality too, and `ds.RefitError`
+  otherwise (§10.1). The RSS from the moments is a quadratic form,
+  `[1, −b]ᵀ M [1, −b] s_y²`, in standardised moments whose entries are
+  rounded on the scale of n, so its error is about
+  `ε TSS (1 + ‖b‖₁)²` whatever its own size, the natural scale of D25.
+  A relative 1e-8 failed on rounding alone where that exceeds 1e-8 RSS:
+  R² above about 1 − 1e-7 (#28; every draw at 1 − R² = 1e-10), and
+  nearly collinear subsets whose coefficients offset, at any R² (2.6e-8
+  at R² = 0.74, pivot 2e-7, ‖b‖₁ = 3e4). Against the exact RSS of the
+  same floats in rational arithmetic (`tests/test_refit.py`) the moments
+  are the side that errs, statsmodels' RSS from the rows being closer.
+  In 13,452 fits (1 − R² from 1e-2 to 1e-10, targets at 0 and 7,000
+  standard deviations, pivots down to 2e-8), the relative 1e-8 failed
+  1,057; their difference was at most 1.7 ε TSS (1 + ‖b‖₁)², and the
+  amended check failed none. 1e-13 is 450 ε. The relative 1e-8 still governs every fit whose RSS
+  is above `1e-5 TSS (1 + ‖b‖₁)²`; below it a fault that changes the
+  RSS by less than the allowance (a sample a row short at
+  1 − R² < 1e-10) passes, which no check on an RSS known only to that
+  rounding can catch, and shows on every other search.
 
 ## 16. Roadmap
 

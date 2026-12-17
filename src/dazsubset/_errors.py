@@ -63,7 +63,8 @@ class RefitError(RuntimeError):
     """A finalist's refit is not the model the search scored (design §10.1).
 
     statsmodels' RSS of the refit and the stage-1 RSS from the moments differ by
-    more than a relative 1e-8: a standing check of the engines against
+    more than a relative 1e-8, or than the rounding the stage-1 RSS carries on its
+    own scale when that is larger (D36): a standing check of the engines against
     statsmodels. It is a fault in `dazsubset`, not in the data, so it is not a
     `ValueError`.
 

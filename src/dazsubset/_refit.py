@@ -5,7 +5,8 @@ refitted here by statsmodels OLS on the raw columns of the common sample, holdou
 excluded (the bound `X`, `y` and `F`, built by `dazmodel`'s chains and the terms'
 lags), with HAC errors and ``maxlags = floor(4 (n/100)^(2/9))`` or the caller's
 value. Its RSS must equal the OLS fit of the same subset from the moments to a
-relative `RSS_TOL`, or `RefitError` names both. Its covariance is symmetrised,
+relative `RSS_TOL`, or to the rounding that RSS carries on its own scale when that
+is larger (`RSS_ROUNDING`, D36, #28), or `RefitError` names both. Its covariance is symmetrised,
 ``(C + C')/2``, since statsmodels' HAC sandwich is symmetric only to rounding
 (D35, #29). It is then exported by `dm.from_statsmodels` with the raw frame, whose
 parity check rebuilds every column from the levels, and `dazsubset` adds
@@ -33,10 +34,31 @@ from dazsubset._engine import Ranking
 from dazsubset._errors import RefitError
 from dazsubset._moments import Moments
 
-__all__ = ["INFERENCE", "RSS_TOL", "Finalist", "check_rss", "finalists", "newey_west"]
+__all__ = [
+    "INFERENCE",
+    "RSS_ROUNDING",
+    "RSS_TOL",
+    "Finalist",
+    "check_rss",
+    "finalists",
+    "newey_west",
+    "rounding_scale",
+]
 
 RSS_TOL = 1e-8
 """The refit's RSS equals the stage-1 RSS to this relative difference (design §10.1)."""
+
+RSS_ROUNDING = 1e-13
+"""The rounding of the stage-1 RSS the check allows, per unit of `rounding_scale` (D36).
+
+The RSS from the moments is a quadratic form in moments whose entries are rounded on
+the scale of ``n`` (the rows are standardised), so it carries an absolute error of
+about ``eps TSS (1 + |b|_1)^2``, ``b`` the fit's standardised coefficients, whatever
+its own size: a fixed share of the total sum of squares when R² is near 1 (#28), and
+far more than a relative 1e-8 for a nearly collinear subset whose coefficients
+offset. In 13,452 fits where a relative 1e-8 failed 1,057, the difference was at
+most 1.7 eps of that scale; 1e-13 is 450 eps.
+"""
 
 INFERENCE = "post_selection_naive"
 """``provenance.inference`` of every model written (design §8.3, dazmodel §5.5)."""
@@ -50,34 +72,58 @@ def newey_west(n: int) -> int:
     return math.floor(4 * (n / 100) ** (2 / 9))
 
 
-def check_rss(refit: float, stage1: float, terms: tuple[str, ...]) -> None:
-    """Refuse a refit whose RSS is not the stage-1 RSS to a relative `RSS_TOL`.
+def check_rss(refit: float, stage1: float, terms: tuple[str, ...], *, rounding: float) -> None:
+    """Refuse a refit whose RSS is not the stage-1 RSS (design §10.1, D36).
 
-    Passes at equality, ``|refit - stage1| == RSS_TOL * stage1``, as the rules'
-    thresholds do (D29); NaN never passes.
+    The two may differ by ``max(RSS_TOL * stage1, RSS_ROUNDING * rounding)``,
+    `rounding` being `rounding_scale` of the subset: a relative 1e-8 of the RSS,
+    unless the rounding of the moments' RSS on its own scale is larger. Passes at
+    equality, as the rules' thresholds do (D29); NaN never passes.
     """
-    refit, stage1 = float(refit), float(stage1)
-    if abs(refit - stage1) <= RSS_TOL * abs(stage1):
+    refit, stage1, rounding = float(refit), float(stage1), float(rounding)
+    limit = max(RSS_TOL * abs(stage1), RSS_ROUNDING * abs(rounding))
+    if abs(refit - stage1) <= limit:
         return
     raise RefitError(
         f"the refit of [{', '.join(terms)}] is not the model the search scored: statsmodels' "
         f"RSS is {refit!r} and the RSS from the moments {stage1!r}, which differ by more than "
-        f"a relative {RSS_TOL:g} (design §10.1); please report it",
+        f"{limit!r}, the larger of a relative {RSS_TOL:g} and {RSS_ROUNDING:g} times "
+        f"TSS (1 + |b|_1)^2 = {rounding!r}, the rounding of the moments (design §10.1, "
+        "D36); please report it",
         refit=refit,
         stage1=stage1,
         terms=tuple(terms),
     )
 
 
-def stage1_rss(moments: Moments, idx: tuple[int, ...]) -> float:
-    """The RSS of the subset's OLS fit from the moments, on the caller's scale."""
+def rounding_scale(moments: Moments, fit: Any) -> float:
+    """``TSS (1 + |b|_1)^2``: the scale of the rounding of a fit's RSS from the moments.
+
+    TSS is the target's total sum of squares on the sample, ``n s_y^2``, and ``b`` the
+    fit's fixed and searched coefficients standardised, ``coef_j s_j / s_y`` (D36).
+    """
+    scale = np.asarray(moments.scale, dtype=np.float64)
+    f = len(fit.gamma)
+    sy = scale[-1]
+    b = np.abs(np.asarray(fit.gamma)) * scale[:f] / sy
+    b = np.concatenate([b, np.abs(np.asarray(fit.beta)) * scale[f + np.asarray(fit.subset)] / sy])
+    return float(moments.n * sy**2 * (1.0 + float(np.sum(b))) ** 2)
+
+
+def stage1_fit(moments: Moments, idx: tuple[int, ...]) -> Any:
+    """The subset's OLS fit from the moments; a collinear one is a `ValueError`."""
     fit = moments.fit(list(idx))
     if not fit.ok:
         raise ValueError(
             f"[{', '.join(fit.terms)}] is collinear (design §5.3): the fit from the moments "
             "refuses it, so it has no refit"
         )
-    return float(fit.rss)
+    return fit
+
+
+def stage1_rss(moments: Moments, idx: tuple[int, ...]) -> float:
+    """The RSS of the subset's OLS fit from the moments, on the caller's scale."""
+    return float(stage1_fit(moments, idx).rss)
 
 
 def _maxlags(value: Any, n: int) -> int:
@@ -113,7 +159,7 @@ class Finalist:
         ranking without families.
     rss : float
         The RSS of its OLS fit from the moments, which the refit's equals to a
-        relative 1e-8.
+        relative 1e-8, or to its own rounding when that is larger (D36).
     maxlags : int
         The HAC lags of the refit.
     """
@@ -218,7 +264,8 @@ def finalists(
     Raises
     ------
     RefitError
-        A refit whose RSS is not the stage-1 RSS to a relative 1e-8.
+        A refit whose RSS is not the stage-1 RSS to a relative 1e-8, or to
+        ``1e-13 TSS (1 + |b|_1)^2`` when that is larger (D36).
     ValueError
         A ranking of other moments, a model with no residual degree of freedom, a
         collinear subset, or `maxlags` below 0.
@@ -255,9 +302,10 @@ def finalists(
     for i, idx in enumerate(ranking.idx):
         _criteria.parameters(len(idx), moments)
         terms = tuple(ranking.terms[i])
-        stage1 = stage1_rss(moments, idx)
+        stage1 = stage1_rss(moments, idx)  # the fit again: tests move this one alone
+        rounding = rounding_scale(moments, stage1_fit(moments, idx))
         result = _ols(y, F, X.iloc[:, list(idx)], lags)
-        check_rss(result.ssr, stage1, terms)
+        check_rss(result.ssr, stage1, terms, rounding=rounding)
         rank = i + 1
         model = _export(
             result,

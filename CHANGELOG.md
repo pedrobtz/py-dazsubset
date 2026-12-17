@@ -60,7 +60,8 @@
   common sample, holdout excluded, with HAC errors and
   `maxlags = floor(4 (n/100)^(2/9))` or the caller's value, and gives
   `ds.Finalist`s ranked from 1. The refit's RSS must equal the OLS fit
-  from the moments to a relative 1e-8, or `ds.RefitError` names both.
+  from the moments to a relative 1e-8, or to `1e-13 TSS (1 + |b|_1)^2`
+  when that is larger (D36, #28), or `ds.RefitError` names both.
   `Finalist.to_statsmodels()` is the refit; `Finalist.to_dazmodel()` is
   its export through `dm.from_statsmodels`, named `<target>-<rank>`,
   with `inputs.<series>.expected_sign`, `fit.score` and
