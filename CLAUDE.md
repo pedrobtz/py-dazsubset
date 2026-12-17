@@ -48,12 +48,14 @@ apply and are not imported.
 
 ## Current state
 
-Stage 0 (#5, 2026-12-17): an installable, empty package (`__version__`
-only), its CI and the brute-force test helper; no search code yet. The
-roadmap in `.agents/roadmap.md`, written by `pkg-roadmap`, takes it to
-v0.1.0. `dazmodel` comes from a `py-dazmodel` commit pinned in
-`[tool.uv.sources]` until it is on PyPI (Stage 11); to move the pin, edit
-its `rev` and run `uv lock`.
+Stage 1 (#6, 2026-12-17): the `Candidates` declaration, its binding to a
+frame (`BoundCandidates`: terms, columns and one common sample,
+`sample_cost()`) and the refusals of design §5.2 and §7.1; no moments or
+search yet. Stage 0 (#5) gave the package, its CI and the brute-force
+test helper. The roadmap in `.agents/roadmap.md`, written by
+`pkg-roadmap`, takes it to v0.1.0. `dazmodel` comes from a `py-dazmodel`
+commit pinned in `[tool.uv.sources]` until it is on PyPI (Stage 11); to
+move the pin, edit its `rev` and run `uv lock`.
 
 ## Versions and dependents
 
@@ -89,7 +91,20 @@ than `README.md`, skips every job after `changes`.
 
 ## Architecture
 
-To be written as stages land; see `.agents/design.md` §6, §7 and §13.
+Grows as stages land; see `.agents/design.md` §6, §7 and §13.
+
+- `_candidates.py`: `Candidates`, the frozen declaration (no data, D16),
+  `Trend` and `trend`; `to_dict()` / `from_dict()`, equality by
+  `dm.canonical(to_dict())`.
+- `_space.py`: `Candidates.bind(df)` gives `BoundCandidates` with
+  `target`, `fixed`, `terms` (`Term`), `sample` (`Sample`), `X`, `y`, `F`,
+  `frame` and `sample_cost()`. It finds each column's periods by
+  arithmetic first, then computes the columns with `dazmodel`'s chains on
+  exactly the levels the sample and holdout read.
+- `_dazmodel.py`: the only module that calls private `dazmodel`
+  functions (the equation's term spelling and the target-chain
+  correction), until Q17 makes them public.
+- `_errors.py`: `CandidatesError(series=, period=)`.
 
 ## Invariants that are easy to break
 
