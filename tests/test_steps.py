@@ -1,0 +1,540 @@
+"""The five steps of the naive engine: custom ones, the protocol and the records (design §6.3).
+
+Oracles: the default engine, for custom steps that reimplement a default as a plain
+function or a subclass (equivalent inputs); `hashlib` on the exact source text a test
+wrote to a module of its own, for a custom step's record; the terms' own attributes,
+for the context's metadata arrays.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import itertools
+import sys
+
+import brute
+import numpy as np
+import pytest
+from frames import frame
+from spaces import frame_of, space_of
+
+import dazsubset as ds
+
+
+@pytest.fixture(scope="module")
+def mom():
+    X, y, F = brute.generate(17, n=36, p=8, f=1)
+    return ds.moments(space_of(1), frame_of(X, y, F))
+
+
+def run(mom, **steps):
+    return ds.engine.naive(**steps)(mom, k=(1, 4), top=8)
+
+
+def assert_same(ranking, reference, exact=True):
+    assert ranking.idx == reference.idx
+    if exact:
+        np.testing.assert_array_equal(ranking.score, reference.score)
+    else:
+        np.testing.assert_allclose(ranking.score, reference.score, rtol=1e-10)
+
+
+# --- custom steps that reimplement a default ---------------------------------------------
+
+
+def lexicographic(ctx):
+    """Every subset of size ctx.k, by itertools, in batches of 10."""
+    combos = itertools.combinations(range(ctx.p), ctx.k)
+    while chunk := list(itertools.islice(combos, 10)):
+        yield np.array(chunk)
+
+
+def admit_all(batch, ctx):
+    return np.ones(len(batch.idx), dtype=bool)
+
+
+def lstsq_fit(batch, ctx):
+    """OLS from the moments, solved by numpy.linalg, collinear subsets refused by rank."""
+    idx = batch.idx
+    Gs = ctx.G[idx[:, :, None], idx[:, None, :]]
+    cs = ctx.c[idx]
+    beta = np.full(idx.shape, np.nan)
+    rss = np.full(len(idx), np.nan)
+    for i in range(len(idx)):
+        if np.linalg.matrix_rank(Gs[i]) == batch.k:
+            beta[i] = np.linalg.lstsq(Gs[i], cs[i], rcond=None)[0]
+            rss[i] = ctx.s - beta[i] @ cs[i]
+    return ds.Fitted(beta=beta, rss=rss)
+
+
+def rss_score(batch, ctx):
+    return batch.rss
+
+
+class Lexicographic(ds.steps.Enumerate):
+    def __call__(self, ctx):
+        yield from lexicographic(ctx)
+
+
+class AdmitAll(ds.steps.Filter):
+    def __call__(self, batch, ctx):
+        return admit_all(batch, ctx)
+
+
+class LstsqFit(ds.steps.Fit):
+    def __call__(self, batch, ctx):
+        return lstsq_fit(batch, ctx)
+
+
+class RSSScore(ds.steps.Score):
+    def __call__(self, batch, ctx):
+        return batch.rss
+
+
+class KeepAll(ds.steps.Keep):
+    """Keeps every subset, then the best ctx.top of each size from the rescored list."""
+
+    def __init__(self):
+        self.rows = []
+
+    def __call__(self, batch, ctx):
+        self.rows.append(batch.idx.copy())
+
+    def kept(self):
+        return self.rows
+
+    def shortlist(self, ranking, ctx):
+        keep, seen = [], {}
+        for i, k in enumerate(ranking.k):
+            seen[k] = seen.get(k, 0) + 1
+            if seen[k] <= ctx.top:
+                keep.append(i)
+        return ranking.take(keep)
+
+
+@pytest.mark.parametrize(
+    ("steps", "exact"),
+    [
+        ({"enumerate": lexicographic}, True),
+        ({"filter": admit_all}, True),
+        ({"fit": lstsq_fit}, False),
+        ({"score": rss_score}, True),
+        ({"enumerate": Lexicographic()}, True),
+        ({"filter": AdmitAll()}, True),
+        ({"fit": LstsqFit()}, False),
+        ({"score": RSSScore()}, True),
+        ({"keep": KeepAll()}, True),
+        (
+            {
+                "enumerate": lexicographic,
+                "filter": admit_all,
+                "fit": lstsq_fit,
+                "score": rss_score,
+                "keep": KeepAll(),
+            },
+            False,
+        ),
+    ],
+    ids=lambda v: (
+        ",".join(f"{k}={type(s).__name__}" for k, s in v.items()) if isinstance(v, dict) else str(v)
+    ),
+)
+def test_a_custom_step_that_reimplements_a_default_gives_the_same_list(mom, steps, exact):
+    assert_same(run(mom, **steps), run(mom), exact=exact)
+
+
+def test_a_subset_enumerated_many_times_is_kept_once(mom):
+    best = run(mom).by_size(2).idx[0]
+
+    def repeats(ctx):
+        # The best pair 50 times, in batches of every size, before and after the rest.
+        if ctx.k == 2:
+            yield np.array([best] * 30)
+        yield from lexicographic(ctx)
+        if ctx.k == 2:
+            yield np.array([best] * 20)
+
+    assert_same(run(mom, enumerate=repeats), run(mom))
+
+
+def test_the_default_engine_is_the_defaults_put_together(mom):
+    explicit = ds.engine.naive(
+        enumerate=ds.steps.Combinations(),
+        filter=ds.steps.Rules(),
+        fit=ds.steps.OLS(),
+        score=ds.steps.RSS(),
+        keep=ds.steps.TopN(),
+    )
+    assert explicit.to_dict() == ds.engine.naive().to_dict()
+    assert_same(explicit(mom, k=(1, 4), top=8), run(mom))
+
+
+def test_a_keep_step_starts_each_search_afresh(mom):
+    keep = KeepAll()
+    engine = ds.engine.naive(keep=keep)
+    first = engine(mom, k=(1, 4), top=8)
+    second = engine(mom, k=(1, 4), top=8)
+    assert keep.rows == []  # the engine worked on its own copy
+    assert_same(second, first)
+
+    calls = []
+
+    def fails_late(batch, ctx):
+        calls.append(ctx.k)
+        if ctx.k == 3:
+            raise RuntimeError("a step failed part-way")
+        return batch.rss
+
+    with pytest.raises(RuntimeError, match="part-way"):
+        ds.engine.naive(score=fails_late, keep=keep)(mom, k=(1, 4), top=8)
+    assert calls == [1, 2, 3] and keep.rows == []  # nothing of the failed search stays
+    assert_same(engine(mom, k=(1, 4), top=8), first)
+
+
+# --- the batch and the context -----------------------------------------------------------
+
+
+def test_later_steps_see_only_the_rows_the_filter_and_the_fit_kept():
+    # Design §5.3's collinear triple: x[t], x[t-1] and diff(x)[t] of one series.
+    X, y, F = brute.generate(5, n=30, p=5, collinear=True)
+    mom = ds.moments(space_of(0), frame_of(X, y, F))
+    seen = {"filter": [], "fit": [], "keep": []}
+
+    def even_first(batch, ctx):
+        seen["filter"].append(batch)
+        return batch.idx[:, 0] % 2 == 0
+
+    def spy_fit(batch, ctx):
+        seen["fit"].append(batch)
+        return ds.steps.OLS()(batch, ctx)
+
+    class Spy(ds.steps.TopN):
+        def __call__(self, batch, ctx):
+            seen["keep"].append(batch)
+            super().__call__(batch, ctx)
+
+    ds.engine.naive(filter=even_first, fit=spy_fit, keep=Spy())(mom, k=3, top=100)
+    # One batch of every subset; then the rescoring's batch of the kept ones.
+    (enumerated,) = seen["filter"]
+    every = np.array(list(itertools.combinations(range(5), 3)))
+    np.testing.assert_array_equal(enumerated.idx, every)
+    assert enumerated.mask is None and enumerated.beta is None
+
+    searched, rescored = seen["fit"]
+    admitted = every[every[:, 0] % 2 == 0]
+    np.testing.assert_array_equal(searched.idx, admitted)
+    np.testing.assert_array_equal(searched.mask, every[:, 0] % 2 == 0)
+    assert searched.beta is None and searched.rss is None
+
+    (kept,) = seen["keep"]
+    assert [0, 1, 2] in admitted.tolist()
+    np.testing.assert_array_equal(kept.idx, admitted[1:])  # (0, 1, 2) refused as collinear
+    np.testing.assert_array_equal(rescored.idx, admitted[1:])
+    assert kept.rss.shape == (len(kept.idx),) and kept.beta.shape == kept.idx.shape
+    assert kept.score.shape == (len(kept),) and kept.ginv is None
+    with pytest.raises(AttributeError):
+        kept.score = None  # a batch is frozen
+    for array in (kept.idx, kept.beta, kept.rss, kept.score):
+        assert not array.flags.writeable
+
+
+def test_the_context_holds_the_moments_and_the_terms_as_arrays():
+    df = frame(8, ["y", "a", "b", "c"], n=30)
+    space = ds.Candidates(
+        "y",
+        chains={"a": ["", "diff(lag=1)"], "*": [""]},
+        lags={"*": range(2)},
+        tags={"g": ["a", "c"]},
+        signs={"a": 1, "b": -1},
+    )
+    mom = ds.moments(space, df)
+    seen = []
+
+    def spy(ctx):
+        seen.append(ctx)
+        yield from ()
+
+    ds.engine.naive(enumerate=spy)(mom, k=(1, 2), top=4, seed=3)
+    ctx = seen[0]
+    assert [c.k for c in seen] == [1, 2] and ctx.sizes == (1, 2)
+    assert ctx.moments is mom and ctx.top == 4 and ctx.batch == 500_000
+    assert ctx.G is mom.G and ctx.c is mom.c and ctx.s == mom.s
+    assert (ctx.n, ctx.p, ctx.tol) == (mom.n, mom.p, mom.tol)
+    np.testing.assert_array_equal(ctx.blocks, mom.blocks)
+    assert ctx.terms == mom.terms and ctx.names == tuple(t.name for t in mom.terms)
+    assert ctx.series.tolist() == [t.series for t in mom.terms]
+    assert ctx.base.tolist() == [["a", "b", "c"].index(t.series) for t in mom.terms]
+    assert ctx.lag.tolist() == [t.lag for t in mom.terms]
+    assert ctx.chain.tolist() == [str(t.chain) for t in mom.terms]
+    assert ctx.sign.tolist() == [t.sign for t in mom.terms]
+    assert set(ctx.tags) == {"g"}
+    assert ctx.tags["g"].tolist() == ["g" in t.tags for t in mom.terms]
+    assert isinstance(ctx.rng, np.random.Generator)
+    for array in (ctx.series, ctx.base, ctx.lag, ctx.chain, ctx.sign, ctx.tags["g"]):
+        assert not array.flags.writeable
+    with pytest.raises(AttributeError):
+        ctx.k = 3
+    with pytest.raises(TypeError):
+        ctx.tags["h"] = ctx.tags["g"]
+
+
+# --- what a step must return -------------------------------------------------------------
+
+
+def returns(value):
+    def step(batch, ctx):
+        return value(batch) if callable(value) else value
+
+    return step
+
+
+@pytest.mark.parametrize(
+    ("steps", "match"),
+    [
+        ({"enumerate": lambda ctx: iter([np.array([[0, 9]])])}, "position 9"),
+        ({"enumerate": lambda ctx: iter([np.array([[0, 0]])])}, "twice"),
+        ({"enumerate": lambda ctx: iter([np.array([[0, 1, 2]])])}, r"\(B, 2\)"),
+        ({"enumerate": lambda ctx: iter([np.array([[0.0, 1.0]])])}, "integer"),
+        ({"enumerate": lambda ctx: 3}, "iterator"),
+        ({"filter": returns(lambda b: np.ones(len(b.idx) + 1, bool))}, "mask of shape"),
+        ({"filter": returns(lambda b: np.ones(len(b.idx)))}, "boolean"),
+        ({"fit": returns(lambda b: (b.idx, b.idx[:, 0]))}, "Fitted"),
+        (
+            {"fit": returns(lambda b: ds.Fitted(beta=b.idx[:, :1] * 1.0, rss=b.idx[:, 0] * 1.0))},
+            "beta of shape",
+        ),
+        ({"fit": returns(lambda b: ds.Fitted(beta=b.idx * 1.0, rss=np.ones(1)))}, "rss of shape"),
+        (
+            {
+                "fit": returns(
+                    lambda b: ds.Fitted(beta=b.idx * 1.0, rss=np.ones(len(b.idx)), ginv=np.ones(1))
+                )
+            },
+            "ginv of shape",
+        ),
+        ({"score": returns(lambda b: np.ones(2))}, "score of shape"),
+        ({"score": returns(lambda b: np.full(len(b.idx), np.nan))}, "NaN"),
+    ],
+)
+def test_a_step_that_returns_the_wrong_thing_is_named(mom, steps, match):
+    (kind,) = steps
+    with pytest.raises(
+        (TypeError, ValueError), match=rf"{kind} step .*{match}|{match}.*{kind} step"
+    ):
+        ds.engine.naive(**steps)(mom, k=2, top=3)
+
+
+@pytest.mark.parametrize(
+    ("steps", "match"),
+    [
+        ({"fit": 3}, "callable"),
+        ({"score": ds.steps.OLS()}, "a fit step, not a score step"),
+        ({"enumerate": ds.steps.TopN()}, "a keep step, not an enumerate step"),
+        ({"keep": lambda batch, ctx: None}, "subclass of ds.steps.Keep"),
+        ({"keep": ds.steps.RSS()}, "a score step, not a keep step"),
+    ],
+)
+def test_a_step_of_the_wrong_kind_is_refused(steps, match):
+    with pytest.raises(TypeError, match=match):
+        ds.engine.naive(**steps)
+
+
+def test_combinations_takes_a_boolean():
+    with pytest.raises(TypeError, match="one_per_base is"):
+        ds.steps.Combinations(one_per_base=1)
+
+
+# --- records -----------------------------------------------------------------------------
+
+SOURCE = '''import numpy as np
+
+
+def tagged_score(batch, ctx):
+    """A custom score in a module of its own."""
+    return batch.rss + 0.0
+
+
+class Shrunk(object):
+    pass
+'''
+
+
+@pytest.fixture
+def module(tmp_path, monkeypatch):
+    (tmp_path / "custom_steps_mod.py").write_text(SOURCE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    mod = importlib.import_module("custom_steps_mod")
+    yield mod
+    sys.modules.pop("custom_steps_mod", None)
+
+
+def test_the_default_steps_are_recorded_by_name_and_parameters():
+    assert ds.engine.naive().to_dict() == {
+        "steps": [
+            {"step": "enumerate", "name": "Combinations", "params": {"one_per_base": False}},
+            {"step": "filter", "name": "Rules", "params": {}},
+            {"step": "fit", "name": "OLS", "params": {}},
+            {"step": "score", "name": "RSS", "params": {}},
+            {"step": "keep", "name": "TopN", "params": {}},
+        ],
+        "replayable": True,
+    }
+    engine = ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=True), batch=3)
+    assert engine.to_dict()["steps"][0]["params"] == {"one_per_base": True}
+    # The batch size depends on the machine, not the search: it is not recorded.
+    assert (
+        engine.to_dict()
+        == ds.engine.naive(enumerate=ds.steps.Combinations(one_per_base=True)).to_dict()
+    )
+    assert engine.custom == ()
+
+
+def test_a_custom_function_is_recorded_by_qualified_name_and_source_hash(module):
+    first = SOURCE.index("def tagged_score")
+    text = SOURCE[first : SOURCE.index("class Shrunk")].rstrip("\n") + "\n"
+    engine = ds.engine.naive(score=module.tagged_score)
+    record = engine.to_dict()
+    assert record["replayable"] is False
+    assert record["steps"][3] == {
+        "step": "score",
+        "custom": "custom_steps_mod:tagged_score",
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+    assert record["steps"][:3] == ds.engine.naive().to_dict()["steps"][:3]
+    assert engine.custom == (module.tagged_score,)
+
+
+class Ridge(ds.steps.Fit):
+    """A subclass with a parameter: its to_dict() is its public attributes."""
+
+    def __init__(self, lam):
+        self.lam = lam
+        self._cache = None
+
+    def __call__(self, batch, ctx):
+        Gs = ctx.G[batch.idx[:, :, None], batch.idx[:, None, :]] + self.lam * np.eye(batch.k)
+        cs = ctx.c[batch.idx]
+        beta = np.linalg.solve(Gs, cs[..., None])[..., 0]
+        return ds.Fitted(beta=beta, rss=ctx.s - np.sum(beta * cs, axis=1))
+
+
+class Shifted(ds.steps.OLS):
+    """A subclass of a built-in step is custom too."""
+
+    def to_dict(self):
+        return {"shift": 1}
+
+
+def test_a_custom_subclass_is_recorded_with_its_to_dict(mom):
+    import inspect
+
+    record = ds.engine.naive(fit=Ridge(0.5)).to_dict()["steps"][2]
+    assert record == {
+        "step": "fit",
+        "custom": f"{__name__}:Ridge",
+        "sha256": hashlib.sha256(inspect.getsource(Ridge).encode("utf-8")).hexdigest(),
+        "params": {"lam": 0.5},
+    }
+    record = ds.engine.naive(fit=Shifted()).to_dict()
+    assert record["replayable"] is False
+    assert record["steps"][2]["custom"] == f"{__name__}:Shifted"
+    assert record["steps"][2]["params"] == {"shift": 1}
+    ranking = ds.engine.naive(fit=Ridge(0.0))(mom, k=2, top=5)
+    assert_same(ranking, ds.engine.naive()(mom, k=2, top=5), exact=False)
+
+
+def test_a_step_without_readable_source_is_recorded_without_a_hash():
+    namespace = {}
+    exec(compile("def made(batch, ctx):\n    return batch.rss\n", "<made>", "exec"), namespace)
+    made = namespace["made"]
+    made.__module__ = "somewhere"
+    record = ds.engine.naive(score=made).to_dict()
+    assert record["steps"][3] == {"step": "score", "custom": "somewhere:made", "sha256": None}
+    assert record["replayable"] is False
+
+
+# --- the protocol's edges ----------------------------------------------------------------
+
+
+class KeepEverything(ds.steps.Keep):
+    """No shortlist of its own: the base class's keeps the whole rescored list."""
+
+    def __init__(self):
+        self.rows = []
+
+    def __call__(self, batch, ctx):
+        self.rows.append(batch.idx)
+
+    def kept(self):
+        return self.rows
+
+
+def test_the_base_shortlist_keeps_every_rescored_subset(mom):
+    ranking = ds.engine.naive(keep=KeepEverything())(mom, k=(1, 2), top=1)
+    assert len(ranking) == 8 + 28
+    assert sorted(ranking.idx) == sorted(
+        [(j,) for j in range(8)] + list(itertools.combinations(range(8), 2))
+    )
+
+
+def test_an_enumeration_may_return_any_iterable_and_empty_batches(mom):
+    lists = ds.engine.naive(enumerate=lambda ctx: [np.empty((0, ctx.k), int), np.array([[0, 1]])])
+    assert lists(mom, k=2, top=3).idx == ((0, 1),)
+
+
+def test_a_filter_that_admits_nothing_gives_an_empty_ranking(mom):
+    ranking = ds.engine.naive(filter=lambda b, c: np.zeros(len(b.idx), bool))(mom, k=(1, 2))
+    assert len(ranking) == 0 and ranking.idx == () and ranking.score.shape == (0,)
+    assert dict(ranking.counts) == {1: 8, 2: 28}
+
+
+class BadKept(KeepEverything):
+    def kept(self):
+        return [np.arange(3)]
+
+
+class BadShortlist(KeepEverything):
+    def shortlist(self, ranking, ctx):
+        return list(ranking.idx)
+
+
+class Unfinished(ds.steps.Score):
+    pass
+
+
+class UnfinishedKeep(ds.steps.Keep):
+    def __call__(self, batch, ctx):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("steps", "error", "match"),
+    [
+        ({"keep": BadKept()}, ValueError, r"keep step .*BadKept kept an array of shape \(3,\)"),
+        ({"keep": BadShortlist()}, TypeError, r"keep step .*BadShortlist gave a shortlist"),
+        ({"score": Unfinished()}, NotImplementedError, None),
+        ({"enumerate": type("E", (ds.steps.Enumerate,), {})()}, NotImplementedError, None),
+        ({"filter": type("F", (ds.steps.Filter,), {})()}, NotImplementedError, None),
+        ({"fit": type("F", (ds.steps.Fit,), {})()}, NotImplementedError, None),
+        ({"keep": type("K", (ds.steps.Keep,), {})()}, NotImplementedError, None),
+        ({"keep": UnfinishedKeep()}, NotImplementedError, None),
+    ],
+)
+def test_a_keep_step_that_hands_back_the_wrong_thing_is_named(mom, steps, error, match):
+    with pytest.raises(error, match=match):
+        ds.engine.naive(**steps)(mom, k=2, top=3)
+
+
+def test_steps_and_engines_describe_themselves(mom):
+    engine = ds.engine.naive(fit=Ridge(0.5), batch=7)
+    assert engine.batch == 7 and engine.name == "naive"
+    assert (
+        dict(engine.steps)["fit"].name == "Ridge" and repr(engine.steps["fit"]) == "Ridge(lam=0.5)"
+    )
+    assert repr(ds.steps.Combinations()) == "Combinations(one_per_base=False)"
+    assert f"fit={__name__}:Ridge" in repr(engine) and "enumerate=Combinations()" in repr(engine)
+    ranking = engine(mom, k=(1, 2), top=2)
+    assert repr(ranking) == "<Ranking of 4 subsets, sizes [1, 2]>"
+    with pytest.raises(TypeError):
+        engine.steps["fit"] = None
