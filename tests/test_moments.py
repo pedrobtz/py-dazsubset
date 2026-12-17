@@ -11,8 +11,10 @@ Fits from moments solve the normal equations, so their coefficients are accurate
 about κ ε, κ the condition number of the correlation matrix of the fixed and
 candidate terms (design §5.1, "Precision"). The 1e-10 comparisons draw spaces with
 κ ≤ 1e4; `test_ill_conditioned_fits_agree_to_ten_kappa_epsilon` covers the rest. A
-value near zero is compared on the scale of a one-standard-deviation effect, since
-statsmodels' own relative error on a coefficient near zero is larger than 1e-10.
+value near zero is compared on its natural scale (`close`): a coefficient on the
+scale of a one-standard-deviation effect, since statsmodels' own relative error on a
+coefficient near zero is larger than 1e-10; a covariance on the scale of the two
+standard errors; the intercept on the scale of the terms it sums (`scale_of_alpha`).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 from frames import frame, trend
-from hypothesis import assume, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 from spaces import KAPPA, frame_of, generated, kappa, space_of
 
@@ -46,18 +48,6 @@ def subsets(p: int, sizes) -> list[np.ndarray]:
     return out
 
 
-def reference(bound: ds.BoundCandidates, subset, rows=None):
-    """statsmodels OLS of y on a constant, the fixed terms and the subset's columns."""
-    y = bound.y
-    exog = pd.concat(
-        [pd.Series(1.0, index=y.index, name="const"), bound.F, bound.X.iloc[:, list(subset)]],
-        axis=1,
-    )
-    if rows is not None:
-        y, exog = y.iloc[rows], exog.iloc[rows]
-    return sm.OLS(y, exog).fit()
-
-
 def close(actual, desired, scale, tol: float, what: str) -> None:
     """|actual - desired| <= tol (|desired| + scale), elementwise."""
     actual, desired = np.asarray(actual, float), np.asarray(desired, float)
@@ -69,34 +59,63 @@ def close(actual, desired, scale, tol: float, what: str) -> None:
     )
 
 
-def assert_fit_equals(fit: ds.SubsetFit, res, bound: ds.BoundCandidates, rows=None, tol=TOL):
-    """A fit from moments equals statsmodels' fit of the same model on the same rows."""
-    data = pd.concat([bound.y, bound.F, bound.X], axis=1)
-    if rows is not None:
-        data = data.iloc[rows]
-    mean, sd = data.mean(), data.std(ddof=0)
-    y_name = bound.target.name
-    fixed = [t.name for t in bound.fixed]
-    terms = [bound.terms[j].name for j in fit.subset]
-    assert fit.ok
-    assert fit.terms == tuple(terms)
-    assert fit.n == int(res.nobs)
-    assert fit.df_resid == int(res.df_resid)
-    beta, gamma, alpha = res.params[terms], res.params[fixed], res.params["const"]
-    close(fit.beta, beta, sd[y_name] / sd[terms], tol, "beta")
-    close(fit.gamma, gamma, sd[y_name] / sd[fixed], tol, "gamma")
-    terms_of_alpha = (
-        abs(mean[y_name])
-        + sd[y_name]
-        + np.sum(np.abs(gamma * mean[fixed]))
-        + np.sum(np.abs(beta * mean[terms]))
+def scale_of_alpha(y, F, X, gamma, beta) -> float:
+    """The scale an intercept is compared on: the terms it is the sum of.
+
+    alpha = mean(y) - gamma . mean(F) - beta . mean(X), so it carries each
+    coefficient's error times its column's mean; a coefficient's error is bounded on
+    the scale of a one-standard-deviation effect (`close`), so that scale times the
+    mean enters too. A column whose mean is many standard deviations from zero makes
+    the intercept imprecise in any route, statsmodels' included.
+    """
+    sd_y = y.std()
+    return float(
+        abs(y.mean())
+        + sd_y
+        + np.sum((np.abs(gamma) + sd_y / F.std(axis=0)) * np.abs(F.mean(axis=0)))
+        + np.sum((np.abs(beta) + sd_y / X.std(axis=0)) * np.abs(X.mean(axis=0)))
     )
-    close(fit.alpha, alpha, terms_of_alpha, tol, "alpha")
-    close(fit.rss, res.ssr, 0.0, tol, "rss")
-    close(fit.sigma2, res.scale, 0.0, tol, "sigma2")
-    cov = res.cov_params().loc[terms, terms].to_numpy()
-    sd_beta = np.sqrt(np.diag(cov))
-    close(fit.cov, cov, np.outer(sd_beta, sd_beta), tol, "cov")
+
+
+class Oracle:
+    """statsmodels OLS on the bound columns, on the sample or on some of its rows.
+
+    `fit(subset)` regresses the target on a constant, the fixed terms and the subset's
+    columns; `check(fit, res)` asserts that a fit from moments equals it.
+    """
+
+    def __init__(self, bound: ds.BoundCandidates, rows=None):
+        rows = slice(None) if rows is None else rows
+        self.bound = bound
+        self.y = bound.y.to_numpy()[rows]
+        self.F = bound.F.to_numpy()[rows]
+        self.X = bound.X.to_numpy()[rows]
+        self.n = len(self.y)
+
+    def fit(self, subset):
+        Z = np.column_stack([np.ones(self.n), self.F, self.X[:, list(subset)]])
+        return sm.OLS(self.y, Z).fit()
+
+    def check(self, fit: ds.SubsetFit, res, tol: float = TOL) -> None:
+        subset, f = list(fit.subset), self.F.shape[1]
+        X, F, y = self.X[:, subset], self.F, self.y
+        params, cov = np.asarray(res.params), np.asarray(res.cov_params())
+        alpha, gamma, beta = params[0], params[1 : 1 + f], params[1 + f :]
+        assert fit.ok
+        assert fit.terms == tuple(self.bound.terms[j].name for j in subset)
+        assert fit.n == int(res.nobs) == self.n
+        assert fit.df_resid == int(res.df_resid)
+        close(fit.beta, beta, y.std() / X.std(axis=0), tol, "beta")
+        close(fit.gamma, gamma, y.std() / F.std(axis=0), tol, "gamma")
+        close(fit.alpha, alpha, scale_of_alpha(y, F, X, gamma, beta), tol, "alpha")
+        close(fit.rss, res.ssr, 0.0, tol, "rss")
+        close(fit.sigma2, res.scale, 0.0, tol, "sigma2")
+        cov = cov[1 + f :, 1 + f :]
+        sd_beta = np.sqrt(np.diag(cov))
+        close(fit.cov, cov, np.outer(sd_beta, sd_beta), tol, "cov")
+
+    def assert_equal(self, fit: ds.SubsetFit, tol: float = TOL) -> None:
+        self.check(fit, self.fit(fit.subset), tol)
 
 
 def test_close_fails_beyond_its_tolerance():
@@ -138,7 +157,8 @@ def test_union_moments_equal_those_of_its_rows(seed, n, p, f, data):
     np.testing.assert_allclose(mom.union(union), blocks, rtol=1e-12, atol=1e-12 * n)
     np.testing.assert_allclose(mom.union(union), rows[union].T @ rows[union], atol=1e-11 * n)
     np.testing.assert_array_equal(mom.M, mom.union(range(n)))
-    np.testing.assert_array_equal(mom.restrict(union).M, mom.union(union))
+    if len(union) >= f + 3:  # enough rows to partial out the fixed terms
+        np.testing.assert_array_equal(mom.restrict(union).M, mom.union(union))
     assert mom.M[0, 0] == n
     assert mom.n == n
     np.testing.assert_array_equal(mom.blocks, np.arange(n))
@@ -171,16 +191,16 @@ def test_g_c_s_are_cross_products_of_the_residuals_on_the_fixed_terms(f, seed, n
 @given(seed=st.integers(0, 2**32 - 1), n=st.integers(15, 60), p=st.integers(1, 5))
 def test_every_subset_fit_equals_statsmodels(f, seed, n, p):
     mom = generated(seed, n, p, f)
-    bound = mom.bound
-    assume(kappa(bound) <= KAPPA)
+    assume(kappa(mom.bound) <= KAPPA)
+    oracle = Oracle(mom.bound)
 
     for idx in subsets(p, range(min(p, 4) + 1)):
         fits = mom.fit_batch(idx)
         assert len(fits) == len(idx)
         np.testing.assert_array_equal(fits.idx, idx)
         assert fits.ok.all()
-        for i, subset in enumerate(idx):
-            assert_fit_equals(fits[i], reference(bound, subset), bound)
+        for i in range(len(idx)):
+            oracle.assert_equal(fits[i])
 
 
 @given(seed=st.integers(0, 2**16), data=st.data())
@@ -193,25 +213,25 @@ def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, data):
     space = ds.Candidates(
         "y",
         target_chain=data.draw(st.sampled_from(["", "diff(lag=1)", "logit, diff(lag=1)"])),
-        chains={"*": ["", "growth(lag=4)"]},
+        chains={"a": ["", "growth(lag=4)"], "*": ["diff(lag=1)"]},
         lags={"*": [0, 2]},
         fixed=["dummy", ds.trend(start="2001Q1")],
         holdout=data.draw(st.integers(0, 4)),
     )
     mom = ds.moments(space, df)
     bound = mom.bound
+    oracle = Oracle(bound)
     np.testing.assert_array_equal(
         bound.F[ds.trend(start="2001Q1").name], trend(bound.sample.periods, "2001Q1")
     )
+    assert mom.p == 6
     for idx in subsets(mom.p, range(4)):
         fits = mom.fit_batch(idx)
         assert fits.ok.all()
         for i, subset in enumerate(idx):
-            names = [bound.terms[j].name for j in subset]
-            A = pd.concat([bound.F, bound.X[names]], axis=1).to_numpy()
+            A = np.column_stack([oracle.F, oracle.X[:, subset]])
             A = (A - A.mean(axis=0)) / A.std(axis=0)
-            tol = max(TOL, 10 * np.linalg.cond(A.T @ A) * EPS)
-            assert_fit_equals(fits[i], reference(bound, subset), bound, tol=tol)
+            oracle.assert_equal(fits[i], tol=max(TOL, 10 * np.linalg.cond(A.T @ A) * EPS))
 
 
 @given(seed=st.integers(0, 2**32 - 1), d=st.sampled_from([1e-3, 1e-4, 1e-5, 1e-6, 1e-7]))
@@ -227,12 +247,12 @@ def test_ill_conditioned_fits_agree_to_ten_kappa_epsilon(seed, d):
     w = rng.standard_normal(n)
     y = 1.0 + u - 2.0 * v + 0.5 * w + rng.standard_normal(n)
     mom = ds.moments(space_of(0), frame_of(np.column_stack([u, v, w]), y, np.empty((n, 0))))
-    bound = mom.bound
+    oracle = Oracle(mom.bound)
+    tol = max(TOL, 10 * kappa(mom.bound) * EPS)
+    assert tol > TOL or d >= 1e-4  # the smaller d are past the flat 1e-10
 
     for subset in [(0, 1), (1, 0), (0, 1, 2), (2, 1, 0)]:
-        fit = mom.fit(subset)
-        tol = max(TOL, 10 * kappa(bound) * EPS)
-        assert_fit_equals(fit, reference(bound, subset), bound, tol=tol)
+        oracle.assert_equal(mom.fit(subset), tol=tol)
 
 
 def test_one_subset_by_positions_names_or_terms_is_its_row_of_a_batch():
@@ -260,13 +280,41 @@ def test_one_subset_by_positions_names_or_terms_is_its_row_of_a_batch():
     assert by_position.k == 3 and by_position.f == 1 and by_position.n == 30
 
 
+def test_a_batch_reports_what_its_rows_report():
+    mom = generated(12, n=30, p=4, f=1)
+    idx = np.array([[0, 1], [2, 3], [1, 3]])
+    fits = mom.fit_batch(idx)
+
+    assert fits.k == 2 and fits.df_resid == 30 - 2 - 1 - 1 and fits.n == 30 and fits.f == 1
+    for i in range(len(idx)):
+        row = fits[i]
+        assert row.df_resid == fits.df_resid
+        np.testing.assert_array_equal(fits.vif[i], row.vif)
+        np.testing.assert_allclose(row.vif, 1.0 / row.pivot, rtol=1e-15)
+        assert mom.fit(np.array(idx[i])).subset == row.subset  # a 1-D array is one subset
+    with pytest.raises(TypeError, match="row number"):
+        fits[0, 1]
+    with pytest.raises(IndexError):
+        fits[3]
+    assert repr(fits) == "<BatchFit 3 subsets of 2 terms: 3 fitted, n=30>"
+    assert repr(fits[0]).startswith("<SubsetFit [x0[t], x1[t]]: rss=")
+    mom3, triple = _triple()
+    assert repr(mom3.fit(triple)).endswith(": collinear, n=38>")
+
+
+def _triple() -> tuple[ds.Moments, list[str]]:
+    """x[t], x[t-1] and diff(x, lag=1)[t] on one frame: exactly collinear."""
+    df = frame(1, ["y", "x"], n=40)
+    space = ds.Candidates("y", chains={"*": ["", "diff(lag=1)"]}, lags={"*": [0, 1]})
+    return ds.moments(space, df), ["x[t]", "x[t-1]", "diff(x, lag=1)[t]"]
+
+
 def test_the_empty_subset_is_the_model_of_the_constant_and_the_fixed_terms():
     mom = generated(5, n=25, p=3, f=2)
     fit = mom.fit([])
-    res = reference(mom.bound, ())
 
     assert fit.ok and fit.k == 0 and fit.beta.shape == (0,) and fit.cov.shape == (0, 0)
-    assert_fit_equals(fit, res, mom.bound)
+    Oracle(mom.bound).assert_equal(fit)
     assert fit.rss == pytest.approx(mom.s * mom.scale[-1] ** 2, rel=1e-12)
 
 
@@ -314,18 +362,18 @@ def test_a_fold_fit_equals_statsmodels_on_its_training_rows_alone(f, seed, n, p,
     # statistics. Moments centred once on the whole sample and downdated by the test
     # rows fit the training rows about the wrong mean, and fail this test.
     mom = generated(seed, n, p, f)
-    bound = mom.bound
     rows = data.draw(training_rows(n))
-    assume(len(rows) >= 1 + f + min(p, 3) + 2 and kappa(bound, rows) <= KAPPA)
+    assume(len(rows) >= 1 + f + min(p, 3) + 2 and kappa(mom.bound, rows) <= KAPPA)
     fold = mom.restrict(rows)
+    oracle = Oracle(mom.bound, rows)  # statsmodels on the training rows alone
 
     assert fold.n == len(rows)
     np.testing.assert_array_equal(fold.blocks, rows)
     for idx in subsets(p, range(min(p, 3) + 1)):
         fits = fold.fit_batch(idx)
         assert fits.ok.all()
-        for i, subset in enumerate(idx):
-            assert_fit_equals(fits[i], reference(bound, subset, rows), bound, rows)
+        for i in range(len(idx)):
+            oracle.assert_equal(fits[i])
 
 
 def test_a_fold_takes_its_blocks_as_positions_a_mask_a_range_or_a_slice():
@@ -353,6 +401,9 @@ def test_a_fold_takes_its_blocks_as_positions_a_mask_a_range_or_a_slice():
     sign=st.sampled_from([-1.0, 1.0]),
     b=st.floats(-1e3, 1e3),
 )
+# A column 14,000 standard deviations from zero: the intercept inherits beta's error
+# times that mean, as statsmodels' does (found by the full profile).
+@example(seed=485, j=2, exponent=-2.0, sign=-1.0, b=257.0)
 def test_rescaling_or_shifting_a_candidate_leaves_the_model_unchanged(seed, j, exponent, sign, b):
     # x_j -> a x_j + b is the same model: beta_j / a, alpha - beta_j b / a, every other
     # coefficient, the RSS, the pivots and the other terms' covariances unchanged.
@@ -375,14 +426,9 @@ def test_rescaling_or_shifting_a_candidate_leaves_the_model_unchanged(seed, j, e
             unit[pos] /= abs(a)
         close(two.beta, expected, unit, TOL, "beta")
         shift = -expected[subset.index(j)] * b if j in subset else 0.0
-        terms_of_alpha = (
-            abs(one.alpha)
-            + sd_y
-            + abs(shift)
-            + np.sum(np.abs(one.beta * X[:, list(subset)].mean(axis=0)))
-            + np.sum(np.abs(one.gamma * F.mean(axis=0)))
-        )
-        close(two.alpha, one.alpha + shift, terms_of_alpha, TOL, "alpha")
+        # Compared on the scale of the rescaled model's terms, where the error lives.
+        scale = scale_of_alpha(y, F, X2[:, list(subset)], two.gamma, expected)
+        close(two.alpha, one.alpha + shift, scale, TOL, "alpha")
         close(two.gamma, one.gamma, sd_y / F.std(axis=0), TOL, "gamma")
         close(two.rss, one.rss, 0.0, TOL, "rss")
         close(two.pivot, one.pivot, 1.0, TOL, "pivot")

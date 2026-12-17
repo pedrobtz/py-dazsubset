@@ -114,6 +114,9 @@ def test_the_pivot_tolerance_straddles_its_limit(factor, refused):
     assert not mom.fit([0, 1], tol=float(np.nextafter(pivot, np.inf))).ok
 
 
+# statsmodels 0.15 warns that a VIF above 1e4 is computed from a poorly conditioned
+# design: these pairs are built so, to check pivots down to 2e-8.
+@pytest.mark.filterwarnings("ignore:The design matrix is poorly conditioned:UserWarning")
 @pytest.mark.parametrize("d", [1e-1, 1e-3, 1e-5, 2e-8])
 def test_a_pivot_is_one_minus_r_squared_as_statsmodels_computes_it(d):
     mom, _ = pair(d)
