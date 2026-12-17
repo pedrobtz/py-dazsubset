@@ -377,19 +377,61 @@ def _asymmetry(C: np.ndarray) -> float:
     return float(np.max(np.abs(C - C.T) / np.sqrt(np.outer(d, d))))
 
 
-@pytest.mark.parametrize(("seed", "beyond"), [(1, False), (24683, True)])
-def test_issue_29_the_hac_covariance_is_written_symmetrised(tmp_path, seed, beyond):
-    # statsmodels' HAC sandwich is symmetric only to rounding. The leader of seed 1
-    # differs from its transpose by about 4e-15 of sqrt(|Cii Cjj|), below dazmodel's
-    # 1e-10 (dazmodel §5.3); that of seed 24683, a[t] nearly collinear with the
-    # constant, by 3e-10, which dazmodel refused (#29). Both are written (C + C')/2.
+def _skewed(C: np.ndarray, by: float) -> np.ndarray:
+    """`C` with its entry (0, -1) moved by `by` sqrt(|C00 Cnn|): asymmetric by `by` more."""
+    C = np.array(C, dtype=np.float64)
+    C[0, -1] += by * math.sqrt(abs(C[0, 0] * C[-1, -1]))
+    return C
+
+
+def _skew_refits(monkeypatch, by: float, *, symmetrise: bool = True) -> list[np.ndarray]:
+    """Make every refit's HAC covariance asymmetric by `by` more, before `_symmetrise`.
+
+    Whether statsmodels' own rounding passes 1e-10 depends on the BLAS: seed 24683's
+    was 3e-10 on macOS and 5.4e-11 on Linux and Windows (#35). The skew is written
+    where `_symmetrise` reads, `cov_params_default` of the results the wrapper holds,
+    so both sides of the tolerance are met on every platform. Returns the matrices
+    skewed, in refit order; with ``symmetrise=False`` they are exported as they are.
+    """
+    seen = []
+    symmetrise_ = _refit._symmetrise
+
+    def skew(result):
+        inner = result._results
+        inner.cov_params_default = _skewed(inner.cov_params_default, by)
+        seen.append(np.array(inner.cov_params_default))
+        if symmetrise:
+            symmetrise_(result)
+
+    monkeypatch.setattr(_refit, "_symmetrise", skew)
+    return seen
+
+
+def _leader(seed: int):
     space, df = declaration(holdout=0), data(seed, n=36)
     mom = ds.moments(space, df)
     ranking = ds.engine.naive()(mom, (1, 2), top=1, variants=1)
-    (f,) = ds.finalists(mom, df, ranking.leaders())
-    C = np.asarray(oracle(df, mom.bound, f.idx, newey_west(mom.n)).cov_params())
-    assert _asymmetry(C) > 0
+    return df, mom, ranking.leaders()
+
+
+@pytest.mark.parametrize(("by", "beyond"), [(None, False), (1e-12, False), (1e-9, True)])
+def test_issue_29_the_hac_covariance_is_written_symmetrised(tmp_path, monkeypatch, by, beyond):
+    # statsmodels' HAC sandwich is symmetric only to rounding: the leader of seed 1
+    # differs from its transpose by about 4e-15 of sqrt(|Cii Cjj|), below dazmodel's
+    # 1e-10 (dazmodel §5.3). A nearly collinear coefficient took it past 1e-10 on some
+    # platforms only (#29, #35), so the test moves one entry by a known amount instead.
+    df, mom, leaders = _leader(1)
+    (idx,) = leaders.idx
+    C = np.asarray(oracle(df, mom.bound, idx, newey_west(mom.n)).cov_params())
+    assert _asymmetry(C) < 1e-10
+    if by is not None:
+        C = _skewed(C, by)
+        seen = _skew_refits(monkeypatch, by)
     assert (_asymmetry(C) > 1e-10) is beyond
+    (f,) = ds.finalists(mom, df, leaders)
+    if by is not None:
+        (refit,) = seen
+        np.testing.assert_array_equal(refit, C)  # the package's refit is the oracle's
 
     path = tmp_path / "m.json"
     dm.ModelSet([f.to_dazmodel()]).save(path)
@@ -405,21 +447,44 @@ def test_issue_29_the_hac_covariance_is_written_symmetrised(tmp_path, seed, beyo
     np.testing.assert_array_equal(np.asarray(res.bse), np.sqrt(np.diag(C)))
 
 
-def test_issue_29_a_search_whose_finalist_has_an_asymmetric_hac_covariance_is_saved(tmp_path):
-    # About 1 search in 300 of these frames (seeds 0 to 299, top=3) met #29: seed 25.
+@pytest.mark.parametrize(("by", "refused"), [(1e-12, False), (1e-9, True)])
+def test_issue_29_dazmodel_refuses_the_covariance_unsymmetrised(monkeypatch, by, refused):
+    # The oracle that #29 was real: exported as statsmodels gives it, a covariance
+    # asymmetric past 1e-10 of sqrt(|Cii Cjj|) is refused by `dm.from_statsmodels`
+    # (dazmodel §5.3), and one below it is not.
+    df, mom, leaders = _leader(1)
+    seen = _skew_refits(monkeypatch, by, symmetrise=False)
+    if refused:
+        with pytest.raises(ValueError, match="symmetric"):
+            ds.finalists(mom, df, leaders)
+    else:
+        (f,) = ds.finalists(mom, df, leaders)
+        written = np.array(f.to_dazmodel().spec["uncertainty"]["covariance"]["matrix"])
+        np.testing.assert_array_equal(written, seen[0])
+    (C,) = seen
+    assert (_asymmetry(C) > 1e-10) is refused
+
+
+def test_issue_29_a_search_whose_finalists_have_an_asymmetric_hac_covariance_is_saved(
+    tmp_path, monkeypatch
+):
+    # About 1 search in 300 of these frames (seeds 0 to 299, top=3) met #29 on macOS,
+    # seed 25 among them; every finalist is made asymmetric past 1e-10 here, so the
+    # search is saved through `ds.search` and `save` whatever the platform's rounding.
     space, df = declaration(holdout=0), data(25, n=36)
+    seen = _skew_refits(monkeypatch, 1e-9)
     res = ds.search(space, df, (1, 2), top=3)
     path = tmp_path / "search.json"
     res.save(path)
     loaded = dm.load(path)
     assert [m.id for m in loaded] == [f.to_dazmodel().id for f in res]
-    beyond = 0
-    for f, model in zip(res, loaded, strict=True):
-        C = np.asarray(oracle(df, res.moments.bound, f.idx, newey_west(res.moments.n)).cov_params())
-        beyond += _asymmetry(C) > 1e-10
+    assert len(seen) == len(res) == 3
+    for f, model, C in zip(res, loaded, seen, strict=True):
+        assert _asymmetry(C) > 1e-10
+        oracle_C = oracle(df, res.moments.bound, f.idx, newey_west(res.moments.n)).cov_params()
+        np.testing.assert_array_equal(C, _skewed(oracle_C, 1e-9))
         written = np.array(model.spec["uncertainty"]["covariance"]["matrix"])
         np.testing.assert_array_equal(written, (C + C.T) / 2)
-    assert beyond >= 1
 
 
 # --- refusals --------------------------------------------------------------------------------
