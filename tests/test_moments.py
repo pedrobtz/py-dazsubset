@@ -443,6 +443,29 @@ def test_no_fit_reads_an_empty_operand(f, monkeypatch):
                 oracle.assert_equal(batch[i])
 
 
+def contracting_nothing(einsum):
+    """`einsum`, failing a call that sums over an axis of length 0 (design D26)."""
+
+    def checked(spec, *operands, **kwargs):
+        inputs, output = spec.replace(" ", "").split("->")
+        for labels, a in zip(inputs.split(","), operands, strict=True):
+            for label, length in zip(labels, np.shape(a), strict=True):
+                assert label in output or length, f"{spec} sums over {label} of length 0"
+        return einsum(spec, *operands, **kwargs)
+
+    return checked
+
+
+@pytest.mark.parametrize("f", [0, 2])
+def test_no_einsum_sums_over_an_axis_of_length_0(f, monkeypatch):
+    monkeypatch.setattr(np, "einsum", contracting_nothing(np.einsum))
+    mom = generated(5, n=30, p=4, f=f)
+    for m in (mom, mom.restrict(np.r_[0:10, 14:30])):
+        for idx in [*subsets(4, range(5)), np.empty((0, 2), dtype=int)]:
+            m.fit_batch(idx)
+        m.fit([])
+
+
 # --- equivalent inputs --------------------------------------------------------------------
 
 
