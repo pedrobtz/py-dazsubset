@@ -8,3 +8,8 @@ dist/
 .coverage
 coverage.xml
 htmlcov/
+great-docs/
+.great-docs-cache/
+/docs/_quarto/
+/docs/_site/
+/docs/.cache/

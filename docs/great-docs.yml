@@ -1,0 +1,115 @@
+# Great Docs configuration: https://posit-dev.github.io/great-docs/
+# The site's home page is README.md; guide pages live in docs/user_guide/.
+# Every name in a public module's __all__ (dazsubset, dazsubset.engine,
+# dazsubset.steps, dazsubset.rules) belongs to one reference group, and every
+# entry names a real object (tests/test_docs.py checks both).
+
+display_name: dazsubset
+parser: numpy
+dynamic: true
+site_url: https://pedrobtz.github.io/py-dazsubset/
+github_style: icon
+
+authors:
+  - name: pedrobtz
+    role: Author
+    github: pedrobtz
+
+user_guide:
+  - section: Guide
+    contents:
+      - get-started.qmd
+
+reference:
+  - title: "The search"
+    desc: "One call from a declaration and a frame to refitted finalists, the tables a reviewer reads and the `dazmodel` file."
+    contents:
+      - search
+      - SearchResult
+      - Explanation
+      - Finalist
+  - title: "Candidates"
+    desc: "The candidate terms, declared without data, and what they become on a frame: terms, columns and one common sample."
+    contents:
+      - Candidates
+      - trend
+      - Trend
+      - BoundCandidates
+      - Sample
+      - Term
+  - title: "Rules"
+    desc: "What makes a model defensible, as data: required and excluded series, one form per series, tag quotas, correlation and VIF limits, signs."
+    contents:
+      - require
+      - exclude
+      - one_per_base
+      - at_least
+      - at_most
+      - max_abs_corr
+      - max_vif
+      - sign
+      - custom
+      - rule_from_dict
+  - title: "Ranking criteria"
+    desc: "The score steps `search`'s `rank=` takes: EBIC, which counts the subsets searched, and BIC."
+    contents:
+      - ebic
+      - bic
+  - title: "Moments, fits and refits"
+    desc: "The lower-level pieces: the block moments of the common sample, fits from them, and the finalists' statsmodels refits."
+    contents:
+      - moments
+      - Moments
+      - SubsetFit
+      - BatchFit
+      - finalists
+  - title: "Engines"
+    desc: "The naive engine, put together from replaceable steps, and the ranked list it returns with its attrition and reference rows."
+    contents:
+      - engine.naive
+      - engine.NaiveEngine
+      - engine.Ranking
+      - engine.Attrition
+      - engine.Reference
+  - title: "Steps"
+    desc: "The five steps of the naive engine (enumerate, filter, fit, score, keep), the package's own, and what they pass each other."
+    contents:
+      - steps.Enumerate
+      - steps.Filter
+      - steps.Fit
+      - steps.Score
+      - steps.Keep
+      - steps.Context
+      - steps.Batch
+      - Fitted
+      - steps.Combinations
+      - steps.Rules
+      - steps.OLS
+      - steps.EBIC
+      - steps.BIC
+      - steps.RSS
+      - steps.Families
+      - steps.TopN
+  - title: "Rule classes"
+    desc: "The classes the rule constructors build, and the rules bound to a search, which steps read as `ctx.rules`."
+    contents:
+      - rules.Rule
+      - rules.Require
+      - rules.Exclude
+      - rules.OnePerBase
+      - rules.AtLeast
+      - rules.AtMost
+      - rules.MaxAbsCorr
+      - rules.MaxVIF
+      - rules.Sign
+      - rules.Custom
+      - rules.RuleSet
+      - rules.ruleset
+      - rules.NOT_ADMITTED
+      - rules.COLLINEAR
+  - title: "Errors"
+    desc: "The errors dazsubset raises of its own: a declaration the frame cannot hold, rules the candidates cannot hold, a refit that is not the search's fit."
+    contents:
+      - CandidatesError
+      - RuleError
+      - RefitError
