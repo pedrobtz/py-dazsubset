@@ -635,8 +635,8 @@ Settled 2026-12-17 (Stage 5), D30:
   not by score, so models that span the same columns, which tie but for
   rounding (`{c[t], c[t-1]}` and `{c[t], diff(c)[t]}`), could lose the
   subset the tie rule puts first when the group is wider than the
-  margin; the full profile found one (`test_a_tie_group_wider_than_the_
-  margin_keeps_its_first_subset`).
+  margin; the full profile found one (`tests/test_engine.py`, the
+  test of a tie group wider than the margin).
 
 ### 6.4 The size of the search
 
