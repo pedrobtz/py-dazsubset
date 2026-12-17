@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 METHODS = ["lstsq", "statsmodels"]
@@ -61,6 +61,9 @@ def test_subsets_are_every_combination_by_size_then_lexicographic(p, lo, width):
     p=st.integers(1, 5),
     f=st.integers(0, 2),
 )
+# #7: a covariance of -5.1e-6 beside variances near 4e4 differed from statsmodels' by a
+# relative 5e-8 of itself, 1e-14 of the variances: found by the full profile.
+@example(seed=7175, n=18, p=5, f=1)
 def test_fits_equal_statsmodels_on_a_generated_space(method, seed, n, p, f):
     X, y, F = brute.generate(seed, n=n, p=p, f=f)
     sizes = range(1, min(p, 3) + 1)
@@ -84,7 +87,12 @@ def test_fits_equal_statsmodels_on_a_generated_space(method, seed, n, p, f):
         )
         assert fit.rss == pytest.approx(res.ssr, rel=1e-10)
         assert fit.sigma2 == pytest.approx(res.scale, rel=1e-10)
-        np.testing.assert_allclose(fit.cov, res.cov_params().to_numpy(), rtol=1e-8, atol=1e-13)
+        # A covariance is compared on the scale of its two variances: elementwise, one
+        # near zero beside large variances differs by more than 1e-8 of itself between
+        # any two correct routes (design §5.1, "Precision").
+        cov = res.cov_params().to_numpy()
+        sd = np.sqrt(np.diag(cov))
+        assert np.all(np.abs(fit.cov - cov) <= 1e-8 * (np.abs(cov) + np.outer(sd, sd)))
         np.testing.assert_allclose(fit.cov_beta, fit.cov[1 + f :, 1 + f :])
 
 
