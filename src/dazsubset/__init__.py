@@ -4,9 +4,10 @@ from importlib.metadata import PackageNotFoundError, version
 
 from dazsubset import engine, rules, steps
 from dazsubset._candidates import Candidates, Trend, trend
-from dazsubset._errors import CandidatesError, RuleError
+from dazsubset._errors import CandidatesError, RefitError, RuleError
 from dazsubset._fit import BatchFit, SubsetFit
 from dazsubset._moments import Moments, moments
+from dazsubset._refit import Finalist, finalists
 from dazsubset._rules import (
     at_least,
     at_most,
@@ -32,8 +33,10 @@ __all__ = [
     "BoundCandidates",
     "Candidates",
     "CandidatesError",
+    "Finalist",
     "Fitted",
     "Moments",
+    "RefitError",
     "RuleError",
     "Sample",
     "SubsetFit",
@@ -47,6 +50,7 @@ __all__ = [
     "ebic",
     "engine",
     "exclude",
+    "finalists",
     "max_abs_corr",
     "max_vif",
     "moments",
