@@ -48,7 +48,14 @@ apply and are not imported.
 
 ## Current state
 
-Stage 7 (#12, 2026-12-17): `ds.search(space, df, k, ...)` and its
+Stage 8 (#13, 2026-12-17): the documentation site (great-docs,
+`docs/great-docs.yml`, README as the home page, the executed
+`docs/user_guide/get-started.qmd`, a reference group for every public
+name, `.github/workflows/docs.yml`), numpy docstrings with every
+parameter on every public name, and `examples/`: synthetic quarterly
+series from a known model (`macro.csv`) and the page's saved search
+(`default_rate_search.json`, JSON Lines sidecar), both written by
+`tools/make_examples.py`. Stage 7 (#12, 2026-12-17): `ds.search(space, df, k, ...)` and its
 result `ds.SearchResult` (a read-only sequence of finalists with
 `table`, `by_size`, `attrition`, `explain` giving `ds.Explanation`,
 `compare`, `to_modelset`, `save`), the search id, the data
@@ -97,6 +104,8 @@ HYPOTHESIS_PROFILE=full uv run pytest    # ten times the hypothesis examples
 uv run ruff check .
 uv run ruff format --check .             # `uv run ruff format .` to apply
 uv build                                 # sdist and wheel; the sdist leaves out .agents/, docs/, CLAUDE.md
+uv run python tools/make_examples.py     # rewrite examples/ (then check the guide's output)
+uv run great-docs build                  # the site, in docs/_site/; needs Quarto on PATH
 ```
 
 Warnings are errors in pytest (`filterwarnings = ["error"]`). The build
@@ -109,7 +118,18 @@ on pull requests, the `full` profile (Ubuntu and Windows × 3.12 to 3.14,
 macOS × 3.12 and 3.14, lowest direct dependencies, sdist and wheel with
 `twine check`) on pushes to `main`, on dispatch and on pull requests
 labelled `full-ci`. A pull request of Markdown and `.agents/` only, other
-than `README.md`, skips every job after `changes`.
+than `README.md`, skips every job after `changes`. The full profile's
+package job also installs the wheel in a fresh environment and runs
+`tests/test_examples.py` there.
+
+The site is `.github/workflows/docs.yml`, as `py-dazmodel`'s: great-docs
+(locked in the dev group) and Quarto 1.11.9 build it on pull requests
+that touch what it is made from, and deploy it to GitHub Pages from
+`main`. The guide pages are not executed by the build: their output is
+pasted, and `tests/test_guide.py` runs every Python block and compares
+(numbers to 1e-9). After a change that moves a printed number, rerun the
+page and paste the new output; after a change to `tools/make_examples.py`
+or to the search, rerun the script too.
 
 ## Architecture
 
@@ -304,6 +324,15 @@ and with it hidden from the import (`sys.modules["pyarrow"] = None`);
 pyarrow is in the dev group only. The refit's HAC covariance is
 symmetrised before export (#29, D35); `tests/test_refit.py` holds a case
 either side of `dazmodel`'s 1e-10 symmetry tolerance.
+
+`tests/test_examples.py` imports `tools/make_examples.py` as `make`: its
+`TRUE` model and `TRUE_FAMILY` are the oracle for the example search, on
+the committed file and on other draws (seeds 1 to 3); `comparable` drops
+what depends on the machine or on the last bits of a fit (model and set
+ids, `set.run`, the producer, the sidecar hash) and keeps the search id.
+`tests/test_guide.py` runs the page and the README in a folder holding
+`macro.csv`; `tests/test_docs.py` reads `docs/great-docs.yml` against
+each public module's `__all__`.
 
 The design's oracles: the naive engine for the compiled one (§6);
 statsmodels refits for stage-1 fits (§10.1) and for every fold of the

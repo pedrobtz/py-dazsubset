@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Documentation (roadmap Stage 8): a site at
+  <https://pedrobtz.github.io/py-dazsubset/>, built with great-docs from
+  the README, an executed Get started page and an API reference in which
+  every public name of `dazsubset`, `dazsubset.engine`, `dazsubset.steps`
+  and `dazsubset.rules` has a numpy docstring documenting each
+  parameter. The page's output is pasted from a real run, and the tests
+  run it again.
+- Example data: `examples/macro.csv`, 124 quarters of synthetic series
+  drawn by `tools/make_examples.py` from a documented, seeded model with
+  persistent drivers, whose default-rate equation the search finds
+  first; and `examples/default_rate_search.json`, the search the Get
+  started page saves, with its JSON Lines sidecar. Rerunning the script
+  writes them again.
+
 - Fixed (#29): `ds.finalists`, and so `ds.search`, raised
   `dazmodel.ValidationError` for about one search in 300, when a
   finalist's coefficient was nearly collinear with another's: statsmodels'

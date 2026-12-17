@@ -2,56 +2,123 @@
 title: Get started
 ---
 
-<!--
-Not run: written from .agents/design.md before the API exists.
-Replace the code with real runs, and paste their output, once the
-functions are in.
--->
-
 Stress-testing and risk models need short equations a committee can
 defend: two to five terms, with the expected signs and no
 near-duplicates. `dazsubset` searches every subset of the candidates
 under those rules and writes the best ones as a `dazmodel` file for
-review. This page searches quarterly series for a default-rate model.
+review. This page searches quarterly series for a default-rate model,
+with
+[`examples/macro.csv`](https://github.com/pedrobtz/py-dazsubset/blob/main/examples/macro.csv)
+in the working directory. The series are synthetic:
+[`tools/make_examples.py`](https://github.com/pedrobtz/py-dazsubset/blob/main/tools/make_examples.py)
+draws them from a model it documents, so the page can show the search
+finding that model. Every output below is pasted from a real run.
 
 ```python
 import pandas as pd
 import dazsubset as ds
 
+# room for the terms
+pd.set_option("display.max_columns", None, "display.width", 200, "display.max_colwidth", 200)
+
 # quarterly series indexed by period, one column per series
 df = pd.read_csv("macro.csv", index_col="period")
+df.index = pd.PeriodIndex(df.index, freq="Q")
+df.columns.tolist()
+```
 
+```
+['default_rate', 'unemployment', 'gdp', 'hpi', 'cpi', 'policy_rate', 'swap_10y', 'mortgage_rate']
+```
+
+The default rate is the target, through the change in its logit; every
+other column is a candidate. Each enters as its quarterly change or its
+annual growth, at lags 0 to 4, and a rate as its change only, since the
+growth of a rate near zero means little. The tag `rates` names the rates
+for that, and for the rules below.
+
+```python
 space = ds.Candidates(
     target="default_rate", target_chain="logit, diff(lag=1)",
-    chains={"rates": ["diff(lag=1)"], "*": ["", "growth(lag=4)"]},
+    chains={"rates": ["diff(lag=1)"], "*": ["diff(lag=1)", "growth(lag=4)"]},
     lags={"*": range(0, 5)},
-    tags={"rates": ["policy_rate", "swap_10y"],
-          "housing": ["hpi", "mortgage_rate"]},
+    tags={"rates": ["policy_rate", "swap_10y"]},
     signs={"unemployment": 1, "hpi": -1},
 )
+bound = space.bind(df)
+bound.p, bound.sample
 ```
+
+```
+(60, Sample(frequency='Q', start='1997Q1', end='2025Q4', n=116, holdout=0, holdout_start=None, holdout_end=None))
+```
+
+The common sample starts in 1997Q1, eight quarters after the data,
+because the annual growth four quarters back reads that far.
 
 ## One call searches every subset
 
 `search` scores every subset of each size from moments computed once on
-one common sample, so the data is read once however many subsets there
-are. The declaration holds no data, so the same one serves next
-quarter. An expected sign holds only where its series enters a model
-once, so a space with signs searches one term per series.
+one common sample, the periods on which every candidate term can be
+read, so the data is read once however many subsets there are. The
+declaration holds no data, so the same one serves next quarter. An
+expected sign holds only where its series enters a model once, so a
+space with signs searches one term per series: without
+`ds.one_per_base()`, `search` refuses the signs.
 
 ```python
 res = ds.search(space, df, k=(1, 4), rules=[ds.one_per_base()])
-space.bind(df).sample               # start, end and n of the common sample
-res.table()                         # rank, terms, scores, reference rows
-res[0].to_statsmodels().summary()   # the best model, refitted by statsmodels
+res
+```
+
+```
+<SearchResult sha256:de57f040… of diff(logit(default_rate), lag=1)[t]: 50 finalists, 150 kept, k = 1 to 4>
+```
+
+`res` is the finalists in rank order, each the best model of its
+family. `table` lists them with their scores, EBIC by default, lower
+being better, then a reference row: the constant alone.
+
+```python
+res.table()[["rank", "kind", "k", "score", "terms"]].iloc[[0, 1, 2, -1]]
+```
+
+```
+    rank      kind  k       score                                                                                                                    terms
+0      1  finalist  3 -337.944219                                   (growth(hpi, lag=4)[t-2], diff(policy_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+1      2  finalist  4 -336.296258  (growth(hpi, lag=4)[t-2], diff(mortgage_rate, lag=1)[t-3], diff(policy_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+2      3  finalist  3 -335.569080                                 (growth(hpi, lag=4)[t-2], diff(mortgage_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+50  <NA>     fixed  0 -194.064878                                                                                                                       ()
+```
+
+Each finalist is refitted by statsmodels, with HAC standard errors. The
+best one is the model the series were drawn from: the change in
+unemployment, house prices' annual growth two quarters back and the
+change in the policy rate two quarters back, each coefficient within two
+standard errors of the generating model's 0.30, −1.2 and 0.08.
+
+```python
+print(res[0].to_statsmodels().summary().tables[1])
+```
+
+```
+=================================================================================================
+                                    coef    std err          z      P>|z|      [0.025      0.975]
+-------------------------------------------------------------------------------------------------
+const                             0.0473      0.006      7.540      0.000       0.035       0.060
+growth(hpi, lag=4)[t-2]          -1.2437      0.086    -14.406      0.000      -1.413      -1.075
+diff(policy_rate, lag=1)[t-2]     0.0671      0.016      4.107      0.000       0.035       0.099
+diff(unemployment, lag=1)[t]      0.2656      0.019     14.098      0.000       0.229       0.303
+=================================================================================================
 ```
 
 ## Rules are data
 
 Rules declare what makes a model defensible. Each one cuts the search
-as early as it can and is stored in the file, so the search reruns. A
-wrong sign rejects a model; it is never forced. `explain` says why a
-model is not in the list.
+as early as it can and is recorded in the file, where the search id
+hashes it. A wrong sign rejects a model; it is never forced.
+`attrition` counts, for each size, the subsets the structural rules
+admit and what each rule then rejects.
 
 ```python
 rules = [
@@ -61,39 +128,101 @@ rules = [
     ds.max_abs_corr(0.8),
 ]
 res = ds.search(space, df, k=(1, 4), rules=rules, seed=1)
-res.explain(["unemployment[t]", "hpi[t-1]"])
+res.attrition()
+```
+
+```
+   admitted  max_abs_corr  signs  collinear  scored  kept
+k                                                        
+1         0             0      0          0       0     0
+2       100             0     34          0      66     6
+3      4250           150   1563          0    2537    27
+4     70000          5400  29493          0   35107    48
+```
+
+A model of one term cannot hold both unemployment and a rate, so no
+size-1 subset is admitted, and the expected signs reject the most.
+`explain` says why a model is not in the list, with the numbers: here,
+the generating model without its rate.
+
+```python
+why = res.explain(["diff(unemployment, lag=1)[t]", "growth(hpi, lag=4)[t-2]"])
+why.status, why.reason
+```
+
+```
+('rejected', "it holds 0 terms at_least(1, tag='rates') counts, fewer than 1")
 ```
 
 ## Families, not lags of one model
 
 Lags of a macro series fit almost alike, so a plain top list would be
 one model in many lags. Models are ranked by EBIC, which counts how many
-subsets were searched, and kept by family: the set of series they use.
+subsets were searched, and kept by family, the set of series they use:
+the best `variants` members of each of the best `top` families. The
+best member of each family is refitted as its finalist. These are the
+defaults, spelled out:
 
 ```python
 res = ds.search(space, df, k=(1, 4), rules=rules, rank="ebic",
                 top=50, variants=3, seed=1)
-res.by_size(3)                      # the list for three terms
+res.by_size(3)[["rank", "kind", "family", "score", "terms"]].head(6)
 ```
+
+```
+   rank      kind  family       score                                                                                   terms
+0     1  finalist       1 -339.553657  (growth(hpi, lag=4)[t-2], diff(policy_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+1     4  finalist       4 -335.629466     (growth(hpi, lag=4)[t-2], diff(swap_10y, lag=1)[t-2], diff(unemployment, lag=1)[t])
+2  <NA>   variant       1 -326.663694  (growth(hpi, lag=4)[t-3], diff(policy_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+3  <NA>   variant       4 -323.650876       (growth(hpi, lag=4)[t-2], diff(swap_10y, lag=1)[t], diff(unemployment, lag=1)[t])
+4  <NA>   variant       4 -323.375876     (growth(hpi, lag=4)[t-3], diff(swap_10y, lag=1)[t-2], diff(unemployment, lag=1)[t])
+5  <NA>   variant       1 -321.651657  (growth(hpi, lag=4)[t-1], diff(policy_rate, lag=1)[t-2], diff(unemployment, lag=1)[t])
+```
+
+Family 1 is the generating model's series; its other members move house
+prices' lag a quarter either way and score about 13 worse. Family 4 has
+the swap rate in place of the policy rate. With fewer subsets admitted,
+EBIC's penalty is smaller: the same rank-1 model scores −339.55 here,
+against −337.94 with `one_per_base` alone.
 
 ## A shortlist for review
 
 The finalists go to one `dazmodel` file, with the rules and the search
-recorded. A reviewer selects one, and that model is extracted unchanged
-for production.
+recorded, and the full list in a sidecar beside it. A reviewer selects
+one, and that model is extracted unchanged for production.
 
 ```python
 import dazmodel as dm
 
 res.save("default_rate_search.json", n=5)     # the file and its full list
 ms = dm.load("default_rate_search.json")
+ms.names
+```
+
+```
+('default_rate-1', 'default_rate-2', 'default_rate-3', 'default_rate-4', 'default_rate-5')
+```
+
+```python
 ms = ms.select("default_rate-1", reviewer="pb", reason="signs as expected")
 ms.default.save("default_rate_v1.json")
+print(ms.default.equation())
 ```
+
+```
+diff(logit(default_rate), lag=1)[t] = 0.04726785180820309 - 1.243729602297389*growth(hpi, lag=4)[t-2] + 0.06711858610885943*diff(policy_rate, lag=1)[t-2] + 0.26563758965358725*diff(unemployment, lag=1)[t]
+```
+
+The same file is in the repository as
+[`examples/default_rate_search.json`](https://github.com/pedrobtz/py-dazsubset/blob/main/examples/default_rate_search.json).
 
 ## Where next
 
-The design document specifies the sample, every rule and when it
-applies, the ranking criteria and the file. Holdout scores, finalist
-diagnostics, the search null and challenging a production model with a
-search around it are planned for 0.2, and the compiled engine for 0.3.
+The [reference](https://pedrobtz.github.io/py-dazsubset/reference/)
+documents every function and class, and the
+[design document](https://github.com/pedrobtz/py-dazsubset/blob/main/.agents/design.md)
+specifies the sample, every rule and when it applies, the ranking
+criteria and the file. Holdout scores,
+finalist diagnostics, the search null and challenging a production
+model with a search around it are planned for 0.2, and the compiled
+engine for 0.3.

@@ -418,6 +418,23 @@ class SearchResult(Sequence[Finalist]):
         ``set.search`` as `to_modelset` writes it, the sidecar's hash included.
     run : Mapping
         ``set.run``: the versions, the engine, the batch size, the timing.
+
+    Parameters
+    ----------
+    id, fingerprint, inputs, moments, ranking, finalists, complete, replayable, run
+        As the attributes.
+    engine : ds.engine.NaiveEngine
+        The engine that ran, with its score step.
+    rules : tuple of Rule
+        The rules as given.
+    ruleset : ds.rules.RuleSet
+        The rules bound to the moments, as the engine read them.
+    sizes : tuple of int
+        The sizes searched.
+    top, variants, seed : int
+        The search's arguments, as checked.
+    progress : (int, int or None)
+        The subsets enumerated, and the count made before the search.
     """
 
     def __init__(

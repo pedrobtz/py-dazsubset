@@ -265,7 +265,13 @@ class Enumerate(Step):
         raise NotImplementedError
 
     def count(self, ctx: Context) -> int | None:
-        """How many subsets of size ``ctx.k`` it yields, without yielding them; None if unknown."""
+        """How many subsets of size ``ctx.k`` it yields, without yielding them; None if unknown.
+
+        Parameters
+        ----------
+        ctx : Context
+            The size's context: ``ctx.k`` and ``ctx.rules``.
+        """
         return None
 
 
@@ -315,7 +321,16 @@ class Keep(Step):
         raise NotImplementedError
 
     def shortlist(self, ranking: Ranking, ctx: Context) -> Ranking:
-        """The final list from the rescored, ranked one; by default all of it."""
+        """The final list from the rescored, ranked one; by default all of it.
+
+        Parameters
+        ----------
+        ranking : ds.engine.Ranking
+            The kept subsets of every size, rescored and ranked best first.
+        ctx : Context
+            The context of the search's first size; ``ctx.top``, ``ctx.variants``
+            and ``ctx.sizes`` are the search's.
+        """
         return ranking
 
 
@@ -393,7 +408,13 @@ class Combinations(Enumerate):
     """
 
     def count(self, ctx: Context) -> int:
-        """The number of subsets of size ``ctx.k`` it yields, from the series' sizes."""
+        """The number of subsets of size ``ctx.k`` it yields, from the series' sizes.
+
+        Parameters
+        ----------
+        ctx : Context
+            The size's context: ``ctx.k`` and ``ctx.rules``.
+        """
         return ctx.rules.count(ctx.k)
 
     def __call__(self, ctx: Context) -> Iterator[np.ndarray]:
@@ -624,9 +645,20 @@ class TopN(Keep):
         self._store[batch.k] = _best(idx, score, cap)
 
     def kept(self) -> list[np.ndarray]:
+        """The subsets held: the best ``2 * ctx.top`` of each size, and their ties."""
         return [held[0] for held in self._store.values()]
 
     def shortlist(self, ranking: Ranking, ctx: Context) -> Ranking:
+        """The first ``ctx.top`` of each size, in rank order.
+
+        Parameters
+        ----------
+        ranking : ds.engine.Ranking
+            The kept subsets of every size, rescored and ranked best first.
+        ctx : Context
+            The context of the search's first size; ``ctx.top``, ``ctx.variants``
+            and ``ctx.sizes`` are the search's.
+        """
         seen: dict[int, int] = {}
         keep = []
         for i, k in enumerate(ranking.k.tolist()):
@@ -699,7 +731,13 @@ class Families(Keep):
         self._threshold = np.zeros(0)
 
     def limits(self, ctx: Context) -> tuple[int, int]:
-        """The families and the members of each kept: the step's own, or the search's."""
+        """The families and the members of each kept: the step's own, or the search's.
+
+        Parameters
+        ----------
+        ctx : Context
+            The size's context: ``ctx.top`` and ``ctx.variants``.
+        """
         return (self.top or ctx.top, self.variants or ctx.variants)
 
     def _family_ids(self, base: np.ndarray, idx: np.ndarray) -> np.ndarray:
@@ -765,6 +803,7 @@ class Families(Keep):
         self._idx = np.concatenate([self._idx[rest], P[sel]])
 
     def kept(self) -> list[np.ndarray]:
+        """The members held: those of the best ``2 * top`` families, and their ties."""
         if not len(self._fam) or self._limits is None:
             return []
         top = self._limits[0]
@@ -784,6 +823,16 @@ class Families(Keep):
         ]
 
     def shortlist(self, ranking: Ranking, ctx: Context) -> Ranking:
+        """The first `variants` members of each of the first `top` families, in rank order.
+
+        Parameters
+        ----------
+        ranking : ds.engine.Ranking
+            The kept subsets of every size, rescored and ranked best first.
+        ctx : Context
+            The context of the search's first size; ``ctx.top``, ``ctx.variants``
+            and ``ctx.sizes`` are the search's.
+        """
         top, variants = self.limits(ctx)
         base = ctx.base
         labels: dict[frozenset[int], int] = {}

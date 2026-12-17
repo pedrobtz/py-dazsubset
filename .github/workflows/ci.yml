@@ -221,3 +221,18 @@ jobs:
             echo "::error::the sdist contains repository-only files"
             exit 1
           fi
+      # The example search (tools/make_examples.py, roadmap Stage 8) from the
+      # installed wheel, not the source tree: a fresh environment holds the wheel,
+      # dazmodel from the commit pyproject.toml pins, and pytest. The examples'
+      # tests rerun the script and find examples/ again; --noconftest leaves out
+      # the hypothesis profiles, which these tests do not use.
+      - name: The example search runs from the installed wheel
+        shell: bash
+        run: |
+          rev=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['tool']['uv']['sources']['dazmodel']['rev'])")
+          uv venv --python 3.13 "$RUNNER_TEMP/wheel"
+          uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl \
+            "dazmodel @ git+https://github.com/pedrobtz/py-dazmodel@$rev" pytest
+          "$RUNNER_TEMP/wheel/bin/python" -c "import dazsubset; print(dazsubset.__file__)" \
+            | grep -q "$RUNNER_TEMP/wheel/"
+          "$RUNNER_TEMP/wheel/bin/python" -m pytest --noconftest -p no:cacheprovider tests/test_examples.py

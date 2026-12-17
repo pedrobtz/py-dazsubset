@@ -167,7 +167,13 @@ class Ranking:
         return len(self.idx)
 
     def take(self, positions: Iterable[int]) -> Ranking:
-        """The entries at these positions, in the order given."""
+        """The entries at these positions, in the order given.
+
+        Parameters
+        ----------
+        positions : iterable of int
+            0-based positions in this ranking.
+        """
         pos = [int(i) for i in positions]
         return replace(
             self,
@@ -182,7 +188,13 @@ class Ranking:
         )
 
     def by_size(self, k: int) -> Ranking:
-        """The list for one size, in rank order."""
+        """The list for one size, in rank order.
+
+        Parameters
+        ----------
+        k : int
+            A size: searched terms, required ones not counted.
+        """
         return self.take(np.flatnonzero(self.k == k))
 
     def leaders(self) -> Ranking:
@@ -352,7 +364,21 @@ class Run:
 
 
 class NaiveEngine:
-    """The naive engine: NumPy batches through five steps (design §6.1, §6.3)."""
+    """The naive engine: NumPy batches through five steps (design §6.1, §6.3).
+
+    Built by `naive`, and called as ``engine(moments, k, *, rules=None, top=50,
+    variants=3, seed=0, allow_large=False)`` to give a `Ranking`.
+
+    Parameters
+    ----------
+    steps : dict
+        The five steps by kind: ``enumerate``, ``filter``, ``fit``, ``score`` and
+        ``keep``.
+    batch : int
+        Subsets per batch.
+    given : frozenset of str
+        The kinds of the steps given to `naive`, rather than its defaults.
+    """
 
     name = "naive"
 
@@ -549,6 +575,11 @@ class NaiveEngine:
 
         Refused when the engine was given its own score step: the ranking is then
         given twice, and neither may silently replace the other.
+
+        Parameters
+        ----------
+        score : Score or callable
+            The score step, such as ``ds.ebic(gamma=0.5)`` or ``ds.bic()``.
         """
         if "score" in self._given:
             raise ValueError(
