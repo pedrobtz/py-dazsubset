@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- The rules of design §7.2, as data: `ds.require(series or term)`,
+  `ds.exclude(series or term)`, `ds.one_per_base()`, `ds.at_least(m,
+  tag= or of=)`, `ds.at_most(m, tag= or of=)`, `ds.max_abs_corr(r)` (the
+  partial correlation given the constant and the fixed terms, D28),
+  `ds.max_vif(v)`, `ds.sign(series, sign, chain=)` over the
+  declaration's signs, and `ds.custom(fn)`. Each is a frozen object of
+  `ds.rules` with `to_dict()`, read back by `ds.rule_from_dict` (a custom
+  rule by importing it and checking its source's SHA-256). A rule the
+  candidates cannot hold, and a sign on a series that may enter a model
+  more than once, are refused with `ds.RuleError`, naming the series.
+- `engine(mom, k, rules=[...])` searches under the rules: the default
+  enumeration yields only the subsets the structural rules admit and
+  counts them exactly for the size refusal; a required term is in every
+  model and not counted in k; the declaration's signs always hold; a
+  custom filter step runs after the rules. `Ranking.attrition` gives, per
+  size, a `ds.engine.Attrition`: the subsets admitted, rejected by each
+  rule in a fixed order, collinear, scored and kept.
+- `ds.steps.Combinations` no longer takes `one_per_base`, which is now
+  the rule `ds.one_per_base()`; steps read the rules as `ctx.rules`.
 - `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=, batch=)` puts
   the naive engine together from five replaceable steps (design §6.1,
   §6.3); `engine(mom, k, top=50, seed=0)` searches every subset of the

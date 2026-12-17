@@ -48,10 +48,13 @@ apply and are not imported.
 
 ## Current state
 
-Stage 3 (#8, 2026-12-17): the naive engine from its five steps
-(`ds.engine.naive`, `ds.steps`, `ds.Fitted`), the size refusal, the
-rescoring with its tie rule and the step records; no rules, criteria or
-search yet. Stage 2 (#7) gave `ds.moments` and the fits from moments
+Stage 4 (#9, 2026-12-17): the rules of design §7.2 as data
+(`ds.require`, ..., `ds.custom`, `ds.rule_from_dict`, `ds.rules`,
+`ds.RuleError`), applied by the engine (`rules=`), and the attrition
+counts (`Ranking.attrition`); no criteria or search yet. Stage 3 (#8)
+gave the naive engine from its five steps (`ds.engine.naive`,
+`ds.steps`, `ds.Fitted`), the size refusal, the rescoring with its tie
+rule and the step records. Stage 2 (#7) gave `ds.moments` and the fits from moments
 (`Moments`, `SubsetFit`, `BatchFit`), with the pivot test and fold
 statistics (`restrict`). Stage 1 (#6) gave the
 `Candidates` declaration, its binding to a frame (`BoundCandidates`:
@@ -118,17 +121,31 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   pivot / n), triangular `forward`, `backward` and `inverse`, and `ols`,
   the standardised-scale batch fit an engine calls (no `numpy.linalg` on
   a subset's matrix); `SubsetFit` and `BatchFit`, the results.
-- `_steps.py` (public as `ds.steps`): `Context`, `Batch`, `Fitted`; the
-  base classes `Step`, `Enumerate` (with `count(ctx)`), `Filter`, `Fit`,
-  `Score`, `Keep` (with `kept()` and `shortlist(ranking, ctx)`); the
-  defaults `Combinations` (base first, mixed radix in NumPy),
-  `Rules`, `OLS`, `RSS`, `TopN`; `count_subsets`.
+- `_steps.py` (public as `ds.steps`): `Context` (with `rules`), `Batch`
+  (`k` counts the required terms too), `Fitted`; the base classes
+  `Step`, `Enumerate` (with `count(ctx)`), `Filter`, `Fit`, `Score`,
+  `Keep` (with `kept()` and `shortlist(ranking, ctx)`); the defaults
+  `Combinations` (base first, mixed radix in NumPy, only the families the
+  structural rules admit), `Rules` (`ctx.rules.verdict == 0`), `OLS`,
+  `RSS`, `TopN`; `count_subsets`.
+- `_rules.py` (public as `ds.rules`, constructors at the top level): the
+  frozen rule classes with `to_dict()`, `rule_from_dict`, and
+  `ruleset(rules, moments, sizes)`, which resolves names and gives the
+  `RuleSet` steps read as `ctx.rules`: `required`, `excluded`,
+  `searchable`, `sign` (in force), `labels`; `admits` (structural),
+  `count(k)` (exact, by a count over series), `families` (for
+  `Combinations`) and `verdict` (the first rule each row fails, in the
+  fixed order `max_abs_corr`, custom, collinear, `max_vif`, signs).
 - `_engine.py` (public as `ds.engine`): `naive(...)` and `NaiveEngine`
-  (counts, refuses above `LIMIT`, runs each batch through the steps, then
-  `rescore` and `order`, the one tie rule); `Ranking`; `record` for
-  `set.search.steps`; `resolve(engine, custom=)`, the 0.1 refusal of
-  `"compiled"`, for `ds.search` (Stage 7).
-- `_errors.py`: `CandidatesError(series=, period=)`.
+  (binds the rules, counts, refuses above `LIMIT`, adds the required
+  terms to each row, runs each batch through the rules, a custom filter,
+  the fit, score and keep, tallying the attrition, then `rescore` and
+  `order`, the one tie rule); `Ranking` (with `attrition`), `Attrition`;
+  `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
+  refusal of `"compiled"`, for `ds.search` (Stage 7).
+- `_records.py`: `qualified` and `source_hash`, how a custom step or rule
+  is named and hashed.
+- `_errors.py`: `CandidatesError(series=, period=)`, `RuleError(series=)`.
 
 ## Invariants that are easy to break
 
@@ -165,6 +182,13 @@ All are fixed by the design; each breaks a promise the package makes.
   (§10.2). A custom step marks the search `"replayable": false`.
 - **Sign rules reject; they never constrain estimation**, and signs are
   −1, 0 or 1 per series, as `dazflow` and `dazmodel` hold them (§7.1).
+  A sign on a series that may enter one model twice is refused (§7.2).
+- **The rules always hold, and count in one order** (§7.2, D29): the
+  engine applies them to every batch, a custom filter step only after
+  them; a subset is counted by the first of `max_abs_corr`, the custom
+  rules, collinear, `max_vif`, signs, the filter, so
+  `admitted = Σ rejected + collinear + scored`. Required terms are in
+  every row and not in k.
 - **Term names are `dazmodel`'s equation form** (`growth(hpi,
   lag=4)[t-2]`). Names are hashed into model ids; another spelling gives
   the same equation another id (§7.1).
@@ -189,6 +213,14 @@ returning `Fit` records (`params` as constant, fixed terms, subset;
 correlation matrix. The engine's tests compare rankings size by size
 with `brute.fit_all` sorted by RSS: position i holds a subset whose
 brute-force RSS is the i-th smallest, so near ties may swap.
+`tests/rulebrute.py` is the rules' oracle: `Space.of(mom)` (columns and
+term metadata), the structural predicate `admits` and `models` by
+brute force, `partial_corr` (lstsq residuals on `[1, F]`, then
+`np.corrcoef`), `vifs` (statsmodels), `params` (statsmodels OLS),
+`signs`, `collinear` and `first_rejection`, in the attrition's order;
+`between` draws a threshold between two neighbouring values so rounding
+cannot decide a verdict. Rule tests search with `top` above every count,
+so the scored set is compared whole.
 
 Comparisons with statsmodels follow design §5.1 ("Precision", D25):
 1e-10 on spaces with κ ≤ 1e4 (`hypothesis.assume`), 10 κ ε above, and a
