@@ -20,7 +20,7 @@ from dazsubset._rules import (
     sign,
 )
 from dazsubset._space import BoundCandidates, Sample, Term
-from dazsubset._steps import Fitted
+from dazsubset._steps import Fitted, bic, ebic
 
 try:  # one source: the version in pyproject.toml, read from the installed metadata
     __version__ = version("dazsubset")
@@ -42,7 +42,9 @@ __all__ = [
     "__version__",
     "at_least",
     "at_most",
+    "bic",
     "custom",
+    "ebic",
     "engine",
     "exclude",
     "max_abs_corr",

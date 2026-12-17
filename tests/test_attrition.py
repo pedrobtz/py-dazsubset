@@ -6,7 +6,9 @@ counts use, each rule decided as `tests/rulebrute.py` decides it (NumPy partial
 correlations, statsmodels VIFs and estimates, a plain-Python twin of the custom
 rule, `brute.fit`'s rank for collinearity); the first rule a model fails is the one
 that counts it. The identity ``admitted == sum(rejected) + collinear + scored``
-holds for every size, whatever the steps.
+holds for every size, whatever the steps. Where a test checks ``kept`` against
+``top`` per size, it keeps with `TopN`; under `Families` (the default) ``kept`` is
+checked in `tests/test_families.py`.
 """
 
 from __future__ import annotations
@@ -73,7 +75,7 @@ def test_attrition_counts_equal_brute_force_counts(seed, n, p, f, collinear, sig
     data = [r.to_dict() for r in rules]
     label = f"custom:{__name__}:lagged"
     customs = [(label, lagged_plain)] if use[1] else []
-    ranking = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=top)
+    ranking = ds.engine.naive(keep=ds.steps.TopN())(mom, k=(1, 3), rules=rules, top=top)
 
     expected_labels = (
         (["max_abs_corr"] if use[0] else [])
@@ -192,6 +194,7 @@ def test_admitted_equals_rejected_plus_scored_for_every_size(seed, sample, nan):
         steps["enumerate"] = Recorded()
     if nan:
         steps["fit"] = NaNFit()
+    steps["keep"] = ds.steps.TopN()  # the best 3 of each size
     ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3)
     for k in (1, 2):
         got = ranking.attrition[k]

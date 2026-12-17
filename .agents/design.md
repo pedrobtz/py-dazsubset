@@ -530,7 +530,8 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   author imports one module for the protocol.
 - **The engine.** `ds.engine.naive(enumerate=, filter=, fit=, score=,
   keep=, batch=500_000)` gives a `NaiveEngine`, called as
-  `engine(mom, k, top=50, seed=0, allow_large=False)`: `k` a size or a
+  `engine(mom, k, top=50, seed=0, allow_large=False)` (with `rules=`
+  since Stage 4 and `variants=3` since Stage 5): `k` a size or a
   pair (lo, hi), both included, sizes from 1; it returns a `Ranking`
   (`idx`, `terms`, `k`, `score`, `rss` on the caller's scale, `counts`
   per size; `by_size(k)`, `take(positions)`). `rules=` (§12) is a call
@@ -541,7 +542,7 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   must not change with the batch size (§10.3).
 - **The context** is one frozen `Context` per size: `moments` (and
   through it `G`, `c`, `s`, `n`, `p`, `tol`, `blocks`, `terms`, `names`),
-  `k`, `sizes`, `top`, `batch`, `rng` (one generator seeded with `seed`,
+  `k`, `sizes`, `top`, `variants` (since Stage 5), `batch`, `rng` (one generator seeded with `seed`,
   serving the sizes in order) and the metadata as read-only arrays over
   the terms: `series`, `base` (the series' position, by name), `lag`,
   `chain` (text form), `sign`, and `tags`, a read-only mapping of tag to
@@ -574,8 +575,9 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   `one_per_base`, now a rule), `Rules()` (the rules, §7.2), `OLS()`,
   `RSS()`, a provisional score comparable within one size only, and
   `TopN()`, the best `ctx.top` of each size, holding 2 × `ctx.top` by
-  score and then lexicographic index while it runs. Stage 5 replaces the
-  last two with the criteria and `Families` of the table above.
+  score and then lexicographic index while it runs. Since Stage 5 the
+  defaults are `EBIC(gamma=0.5)` and `Families()` of the table above,
+  and `RSS`, `BIC` and `TopN` remain the package's own steps (below).
 - **Records.** `engine.to_dict()` is `{"steps": [...], "replayable":
   bool}`, the five steps in order. A step of one of the package's own
   classes (not a subclass) is `{"step", "name", "params"}`, `name` its
@@ -607,6 +609,34 @@ Settled 2026-12-17 (Stage 4):
   step yields, so a batch's rows hold `ctx.k` searched terms and the
   required ones, `Batch.k` counting both, while `ctx.k` and
   `Ranking.k` count the searched terms only (§8.1).
+
+Settled 2026-12-17 (Stage 5), D30:
+
+- **`top` and `variants` are the search's.** The engine is called as
+  `engine(mom, k, rules=None, top=50, variants=3, seed=0,
+  allow_large=False)`, and both reach the keep step as `ctx.top` and
+  `ctx.variants`, as `ds.search` takes them (§12). The table's
+  `ds.steps.Families(top, variants)` takes both as optional parameters:
+  left out (the default), they are the search's; given, they are the
+  step's own and win, and are recorded with it. `TopN()` keeps
+  `ctx.top` subsets of each size. Reason: one value passed once, by
+  `ds.search` or by the caller of the engine, reaches the default keep
+  step, and a custom one reads the same context.
+- **The defaults** are `EBIC(gamma=0.5)` and `Families()`, recorded as
+  `{"name": "EBIC", "params": {"gamma": 0.5}}` and `{"name":
+  "Families", "params": {"top": null, "variants": null}}`. `BIC()`,
+  `RSS()` and `TopN()` stay the package's own steps, recorded by name
+  and replayable. `ds.bic()` and `ds.ebic(gamma=0.5)` at the top level
+  give the two criteria (§12's `rank=`).
+- **A keep step holds the ties past its margin.** `TopN` and
+  `Families` hold, beyond their best m by score (m = 2 × `top` or 2 ×
+  `variants`), every subset whose score is within 2 × 1e-10 relative of
+  the m-th. Reason: inside a tie group the order is by size and index,
+  not by score, so models that span the same columns, which tie but for
+  rounding (`{c[t], c[t-1]}` and `{c[t], diff(c)[t]}`), could lose the
+  subset the tie rule puts first when the group is wider than the
+  margin; the full profile found one (`tests/test_engine.py`, the
+  test of a tie group wider than the margin).
 
 ### 6.4 The size of the search
 
@@ -905,6 +935,47 @@ the first stage keeps.
   only the constant and the fixed terms, and the model with only the
   fixed and required terms, as `dazflow` always fits its benchmarks
   (`build.py:104`).
+
+Settled 2026-12-17 (Stage 5), D30:
+
+- **The scores are statsmodels' numbers.** `ds.steps.BIC` scores
+  `-2 llf + K log n` with statsmodels' Gaussian `llf` of the RSS on the
+  caller's scale, K = the terms (the required ones included) + 1 + f;
+  `ds.steps.EBIC(gamma)` adds `2γ log τ_k`, τ_k being
+  `ctx.rules.count(ctx.k)` (§6.4), counted once per size. γ is a finite
+  number of at least 0. A size whose K reaches n is refused with a
+  `ValueError` naming n and K: no residual is left, and statsmodels'
+  likelihood is then infinite. Reason: the score, the reported BIC and
+  the refit's `summary()` are then one number.
+- **What the ranking carries.** Each `Ranking` entry has `aic` and
+  `bic` as statsmodels computes them from the rescoring's RSS, whatever
+  the score step; the ranking has `n` and `tau` (τ_k for each size),
+  and γ is in the score step's record (`set.search.steps`), so the file
+  records γ, n and τ_k from these three (Stage 7).
+- **A family** is the set of series of all of a model's terms, the
+  required ones included, whatever its size: without `one_per_base`,
+  `{a[t], b[t]}` and `{a[t], a[t-1], b[t]}` are one family.
+  `Families` holds the best 2 × `variants` members of every family it
+  sees, so what it keeps depends on neither the batch size nor the
+  order of the enumeration; it hands back the members of its best
+  2 × `top` families; its memory grows with the number of families
+  seen (sets of series), not of subsets. Its shortlist is, in rank
+  order, the first `variants` members of each of the first `top`
+  families of the rescored list, and `Ranking.family` gives each
+  entry's family as the 1-based rank of its best member;
+  `Ranking.leaders()` gives the finalists, the best member of each.
+  Reason: a family's best members are known exactly only when every
+  member has been seen, and the enumeration order is a step's to change
+  (§6.3), so a bound on families rather than on members keeps the
+  result exact.
+- **The reference rows** are `Ranking.reference`, each a
+  `ds.engine.Reference` (`kind`, `terms`, `n`, `params` = K, `rss`,
+  `llf`, `aic`, `bic`, `to_dict()`), fitted from the moments: `"fixed"`
+  (the constant and the fixed terms) always, then `"required"` (the
+  fixed and the required terms) when the rules require terms by name.
+  A required series names no single model, so it adds no row, and
+  without required terms the second row would repeat the first. Their
+  EBIC is their BIC (τ_0 = 1).
 
 ### 8.2 Stage 2: finalists (0.2, refit in 0.1)
 
@@ -1591,6 +1662,18 @@ Each decision has its date and, where it came from the review of
   refused exactly where its series can enter one model twice (§6.3,
   §6.4, §7.2, "Settled"). A filter that replaced the rules, or an order
   that followed the list, would make the same rules count differently.
+- **D30 (2026-12-17, Stage 5), criteria and families:** the engine takes
+  `variants=` beside `top=`, both reaching the keep step through the
+  context, and `ds.steps.Families(top=None, variants=None)` reads them
+  unless given its own; BIC and EBIC are statsmodels' numbers on the
+  caller's scale, K counting the required terms, a size with K ≥ n
+  refused; the ranking carries AIC, BIC, the family, n, τ_k and the
+  reference rows (a `"required"` row only for required terms); a family
+  is a model's set of series at any size, held exactly; keep steps hold
+  the ties past their margin (§6.3, §8.1, "Settled"). The table's
+  `Families(top, variants)` and Stage 3's call argument then agree, and
+  a margin by exact score lost the first of a tie group of models that
+  span the same columns.
 
 ## 16. Roadmap
 

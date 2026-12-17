@@ -48,10 +48,14 @@ apply and are not imported.
 
 ## Current state
 
-Stage 4 (#9, 2026-12-17): the rules of design §7.2 as data
-(`ds.require`, ..., `ds.custom`, `ds.rule_from_dict`, `ds.rules`,
-`ds.RuleError`), applied by the engine (`rules=`), and the attrition
-counts (`Ranking.attrition`); no criteria or search yet. Stage 3 (#8)
+Stage 5 (#10, 2026-12-17): the criteria (`ds.bic`, `ds.ebic`, the
+default `ds.steps.EBIC`), the default keep step `ds.steps.Families`
+(`variants=` beside `top=`), and on `Ranking` the AIC and BIC, the
+families (`family`, `leaders()`), n, τ_k (`tau`) and the reference rows
+(`reference`); no refit or search yet. Stage 4 (#9): the rules of
+design §7.2 as data (`ds.require`, ..., `ds.custom`,
+`ds.rule_from_dict`, `ds.rules`, `ds.RuleError`), applied by the engine
+(`rules=`), and the attrition counts (`Ranking.attrition`). Stage 3 (#8)
 gave the naive engine from its five steps (`ds.engine.naive`,
 `ds.steps`, `ds.Fitted`), the size refusal, the rescoring with its tie
 rule and the step records. Stage 2 (#7) gave `ds.moments` and the fits from moments
@@ -127,20 +131,27 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `Keep` (with `kept()` and `shortlist(ranking, ctx)`); the defaults
   `Combinations` (base first, mixed radix in NumPy, only the families the
   structural rules admit), `Rules` (`ctx.rules.verdict == 0`), `OLS`,
-  `RSS`, `TopN`; `count_subsets`.
+  `EBIC` (default) and `BIC`, `RSS`, `Families` (default; holds the
+  best 2 × variants of every family, a family being the bits of its
+  series) and `TopN`; `_reach`, the tie margin both keep steps hold;
+  `bic()`, `ebic()`; `count_subsets`.
+- `_criteria.py`: statsmodels' `llf`, `aic`, `bic` from an RSS, n and K;
+  `parameters` (K, refused at n); `gamma` (checked); `Reference` and
+  `reference(moments, rules)`, the reference rows.
 - `_rules.py` (public as `ds.rules`, constructors at the top level): the
   frozen rule classes with `to_dict()`, `rule_from_dict`, and
   `ruleset(rules, moments, sizes)`, which resolves names and gives the
   `RuleSet` steps read as `ctx.rules`: `required`, `excluded`,
   `searchable`, `sign` (in force), `labels`; `admits` (structural),
-  `count(k)` (exact, by a count over series), `families` (for
+  `count(k)` (exact, by a count over series, remembered: τ_k), `families` (for
   `Combinations`) and `verdict` (the first rule each row fails, in the
   fixed order `max_abs_corr`, custom, collinear, `max_vif`, signs).
 - `_engine.py` (public as `ds.engine`): `naive(...)` and `NaiveEngine`
   (binds the rules, counts, refuses above `LIMIT`, adds the required
   terms to each row, runs each batch through the rules, a custom filter,
   the fit, score and keep, tallying the attrition, then `rescore` and
-  `order`, the one tie rule); `Ranking` (with `attrition`), `Attrition`;
+  `order`, the one tie rule); `Ranking` (with `attrition`, `aic`, `bic`,
+  `family`, `leaders()`, `n`, `tau`, `reference`), `Attrition`;
   `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
   refusal of `"compiled"`, for `ds.search` (Stage 7).
 - `_records.py`: `qualified` and `source_hash`, how a custom step or rule
@@ -219,8 +230,15 @@ brute force, `partial_corr` (lstsq residuals on `[1, F]`, then
 `np.corrcoef`), `vifs` (statsmodels), `params` (statsmodels OLS),
 `signs`, `collinear` and `first_rejection`, in the attrition's order;
 `between` draws a threshold between two neighbouring values so rounding
-cannot decide a verdict. Rule tests search with `top` above every count,
-so the scored set is compared whole.
+cannot decide a verdict. Rule tests search with `top` above every count
+and `keep=ds.steps.TopN()`, so the scored set is compared whole; tests
+of Stage 3's behaviour pin `score=RSS()` and `keep=TopN()` (the old
+defaults). `tests/test_criteria.py` holds AIC, BIC and EBIC to
+statsmodels' `aic` and `bic` plus `2γ log τ_k`, τ_k counted by
+`rulebrute.models`, with a model's own κ for the tolerance (spaces of
+several terms per series hold exactly collinear triples, so the space's
+κ is unbounded); `tests/test_families.py`'s `brute_families` groups the
+brute-force ranking by series by hand.
 
 Comparisons with statsmodels follow design §5.1 ("Precision", D25):
 1e-10 on spaces with κ ≤ 1e4 (`hypothesis.assume`), 10 κ ε above, and a

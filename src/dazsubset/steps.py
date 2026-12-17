@@ -6,20 +6,26 @@ holds state, so it is always a `Keep`.
 
 Defaults: `Combinations` (base first, the subsets the structural rules admit),
 `Rules` (the rules of design §7.2, ``ctx.rules``), `OLS` (from the moments, with the
-pivot test), `RSS` (the provisional score; Stage 5 brings the criteria) and `TopN`
-(Stage 5 brings families).
+pivot test), `EBIC` (statsmodels' BIC + 2 gamma log τ_k, gamma = 0.5, design §8.1) and
+`Families` (the best `variants` members of each of the best `top` families).
+
+Also the package's own: `BIC` (EBIC with gamma = 0), `RSS` (comparable within one size)
+and `TopN` (the best `top` subsets of each size).
 
 What they pass: `Context` (read-only, one per subset size), `Batch` (the subsets and
 what the steps made of them) and `ds.Fitted` (what a fit step returns).
 """
 
 from dazsubset._steps import (
+    BIC,
+    EBIC,
     OLS,
     RSS,
     Batch,
     Combinations,
     Context,
     Enumerate,
+    Families,
     Filter,
     Fit,
     Keep,
@@ -29,12 +35,15 @@ from dazsubset._steps import (
 )
 
 __all__ = [
+    "BIC",
+    "EBIC",
     "OLS",
     "RSS",
     "Batch",
     "Combinations",
     "Context",
     "Enumerate",
+    "Families",
     "Filter",
     "Fit",
     "Keep",

@@ -1,9 +1,15 @@
 """The five steps of the naive engine: custom ones, the protocol and the records (design §6.3).
 
-Oracles: the default engine, for custom steps that reimplement a default as a plain
+Oracles: the package's own steps, for custom steps that reimplement one as a plain
 function or a subclass (equivalent inputs); `hashlib` on the exact source text a test
 wrote to a module of its own, for a custom step's record; the terms' own attributes,
 for the context's metadata arrays.
+
+`run` pins the score and keep steps to `RSS` and `TopN` (the Stage 3 defaults) unless
+a test passes its own, so the reimplementations below are compared with those; the
+criteria and families have their own tests (`tests/test_criteria.py`,
+`tests/test_families.py`), and `test_a_custom_score_that_reimplements_ebic_...`
+compares a hand-written EBIC with the default engine.
 """
 
 from __future__ import annotations
@@ -28,8 +34,11 @@ def mom():
     return ds.moments(space_of(1), frame_of(X, y, F))
 
 
+STAGE3 = {"score": ds.steps.RSS(), "keep": ds.steps.TopN()}
+
+
 def run(mom, **steps):
-    return ds.engine.naive(**steps)(mom, k=(1, 4), top=8)
+    return ds.engine.naive(**(STAGE3 | steps))(mom, k=(1, 4), top=8)
 
 
 def assert_same(ranking, reference, exact=True):
@@ -144,6 +153,56 @@ def test_a_custom_step_that_reimplements_a_default_gives_the_same_list(mom, step
     assert_same(run(mom, **steps), run(mom), exact=exact)
 
 
+def ebic_score(batch, ctx):
+    """EBIC by hand: statsmodels' -2 llf + K log n + 2 gamma log τ_k, gamma = 0.5."""
+    n = ctx.n
+    rss = batch.rss * ctx.moments.scale[-1] ** 2
+    llf = -n / 2 * (np.log(2 * np.pi) + np.log(rss / n) + 1)
+    K = batch.k + 1 + ctx.moments.f
+    return -2 * llf + K * np.log(n) + 2 * 0.5 * np.log(ctx.rules.count(ctx.k))
+
+
+class FamiliesByHand(ds.steps.Keep):
+    """Keeps every subset; the shortlist groups the rescored list by series by hand."""
+
+    def __init__(self):
+        self.rows = []
+
+    def __call__(self, batch, ctx):
+        self.rows.append(batch.idx.copy())
+
+    def kept(self):
+        return self.rows
+
+    def shortlist(self, ranking, ctx):
+        series = [t.series for t in ctx.terms]
+        order, count, keep = [], {}, []
+        for i, row in enumerate(ranking.idx):
+            key = frozenset(series[j] for j in row)
+            if key not in order:
+                order.append(key)
+            count[key] = count.get(key, 0) + 1
+            if order.index(key) < ctx.top and count[key] <= ctx.variants:
+                keep.append(i)
+        return ranking.take(keep)
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        {"score": ebic_score},
+        {"keep": FamiliesByHand()},
+        {"score": ebic_score, "keep": FamiliesByHand()},
+    ],
+    ids=["score", "keep", "both"],
+)
+def test_a_custom_step_that_reimplements_ebic_or_families_gives_the_default_list(mom, steps):
+    reference = ds.engine.naive()(mom, k=(1, 4), top=6, variants=2)
+    ranking = ds.engine.naive(**steps)(mom, k=(1, 4), top=6, variants=2)
+    assert ranking.idx == reference.idx
+    np.testing.assert_allclose(ranking.score, reference.score, rtol=1e-12)
+
+
 def test_a_subset_enumerated_many_times_is_kept_once(mom):
     best = run(mom).by_size(2).idx[0]
 
@@ -163,11 +222,11 @@ def test_the_default_engine_is_the_defaults_put_together(mom):
         enumerate=ds.steps.Combinations(),
         filter=ds.steps.Rules(),
         fit=ds.steps.OLS(),
-        score=ds.steps.RSS(),
-        keep=ds.steps.TopN(),
+        score=ds.steps.EBIC(gamma=0.5),
+        keep=ds.steps.Families(),
     )
     assert explicit.to_dict() == ds.engine.naive().to_dict()
-    assert_same(explicit(mom, k=(1, 4), top=8), run(mom))
+    assert_same(explicit(mom, k=(1, 4), top=8), ds.engine.naive()(mom, k=(1, 4), top=8))
 
 
 def test_a_keep_step_starts_each_search_afresh(mom):
@@ -372,11 +431,16 @@ def test_the_default_steps_are_recorded_by_name_and_parameters():
             {"step": "enumerate", "name": "Combinations", "params": {}},
             {"step": "filter", "name": "Rules", "params": {}},
             {"step": "fit", "name": "OLS", "params": {}},
-            {"step": "score", "name": "RSS", "params": {}},
-            {"step": "keep", "name": "TopN", "params": {}},
+            {"step": "score", "name": "EBIC", "params": {"gamma": 0.5}},
+            {"step": "keep", "name": "Families", "params": {"top": None, "variants": None}},
         ],
         "replayable": True,
     }
+    stage3 = ds.engine.naive(**STAGE3).to_dict()["steps"][3:]
+    assert stage3 == [
+        {"step": "score", "name": "RSS", "params": {}},
+        {"step": "keep", "name": "TopN", "params": {}},
+    ]
     engine = ds.engine.naive(enumerate=ds.steps.Combinations(), batch=3)
     # The batch size depends on the machine, not the search: it is not recorded.
     assert engine.to_dict() == ds.engine.naive().to_dict()
@@ -527,7 +591,7 @@ def test_steps_and_engines_describe_themselves(mom):
     )
     assert repr(ds.steps.Combinations()) == "Combinations()"
     assert f"fit={__name__}:Ridge" in repr(engine) and "enumerate=Combinations()" in repr(engine)
-    ranking = engine(mom, k=(1, 2), top=2)
+    ranking = ds.engine.naive(fit=Ridge(0.5), keep=ds.steps.TopN())(mom, k=(1, 2), top=2)
     assert repr(ranking) == "<Ranking of 4 subsets, sizes [1, 2]>"
     with pytest.raises(TypeError):
         engine.steps["fit"] = None

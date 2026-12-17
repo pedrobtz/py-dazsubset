@@ -72,7 +72,8 @@ def arrays(seed, n, p, f, *, collinear=False, signs=None):
 
 
 def search(mom, rules, k=(1, 3), **kw):
-    return ds.engine.naive(**kw)(mom, k=k, rules=rules, top=ALL)
+    """Every subset the rules let through: `TopN` with `top` above every count."""
+    return ds.engine.naive(**({"keep": ds.steps.TopN()} | kw))(mom, k=k, rules=rules, top=ALL)
 
 
 def scored_by_size(ranking, k):

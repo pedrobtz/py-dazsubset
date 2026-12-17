@@ -610,8 +610,15 @@ class RuleSet:
 
         From the series' sizes alone, never enumerating: a count over series of how
         many terms each contributes, tracking the size, each quota's count (capped
-        where it no longer matters) and which required series are met.
+        where it no longer matters) and which required series are met. It is τ_k of
+        EBIC (design §8.1), so it is counted once per size and remembered.
         """
+        memo = self.__dict__.setdefault("_counted", {})
+        if k not in memo:
+            memo[k] = self._count(k)
+        return memo[k]
+
+    def _count(self, k: int) -> int:
         quotas = self._quotas
         caps = [q.lo if math.isinf(q.hi) else int(q.hi) + 1 for q in quotas]
         sizes = np.bincount(self._base[self.searchable], minlength=self._m).tolist()
