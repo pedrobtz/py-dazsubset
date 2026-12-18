@@ -259,3 +259,63 @@ def test_the_refusal_of_a_fixed_term_names_the_first_below_tol_and_where():
     F[25, 1] = 1.0
     with pytest.raises(ds.CandidatesError, match=r"before it on the blocks given: its 1 - R² is "):
         ds.moments(space_of(2), frame_of(X, y, F)).restrict(range(20))
+
+
+# --- a column constant up to rounding (#41) ----------------------------------------------
+
+EPS = float(np.finfo(np.float64).eps)
+
+
+def test_issue_41_a_candidate_constant_up_to_rounding_is_refused_in_every_subset():
+    # 5 + 0.1 t through diff(lag=1) is 0.1 up to the rounding of the levels: a standard
+    # deviation of 5e-16 that standardisation turned into unit variance, so the term was
+    # scored as a regressor and its refit failed. It is now the constant column of
+    # design §5.1: shifted to exactly zero, so the pivot test refuses every subset that
+    # holds it, and the search runs. Oracle: the column built by hand with pandas, whose
+    # spread is rounding (below 2^16 eps of its size), and the exactly constant case.
+    df = frame(8, ["y", "a", "b"], n=40)
+    df["b"] = 5.0 + 0.1 * np.arange(40)
+    diff = df["b"].diff().iloc[1:]
+    assert 0 < diff.std(ddof=0) <= 2.0**16 * EPS * diff.abs().max()
+    space = ds.Candidates("y", chains={"*": ["", "diff(lag=1)"]}, lags={"*": [0]})
+    mom = ds.moments(space, df)
+    j = [t.name for t in mom.terms].index("diff(b, lag=1)[t]")
+    assert mom.scale[mom.f + j] == 1.0
+    np.testing.assert_array_equal(mom.rows[:, 1 + mom.f + j], 0.0)
+    for k in (1, 2):
+        for subset in itertools.combinations(range(mom.p), k):
+            assert mom.fit(subset).ok == (j not in subset)
+    res = ds.search(space, df, k=(1, 2))
+    assert all("diff(b, lag=1)[t]" not in f.terms for f in res)
+    why = res.explain(["diff(b, lag=1)[t]"])
+    assert why.rejected_by == "collinear" and "pivot" in why.reason and why.score != why.score
+
+
+@pytest.mark.parametrize(("factor", "constant"), [(0.5, True), (2.0, False)])
+def test_issue_41_the_constant_tolerance_straddles_2_16_eps(factor, constant):
+    # x = 1 ± d alternating: standard deviation d, largest value 1 + d. At half the
+    # tolerance the column is constant (exactly zero once shifted, so every subset with
+    # it is refused); at twice it, it is standardised and fitted like any other.
+    df = frame(9, ["y", "a", "x"], n=40)
+    d = factor * 2.0**16 * EPS
+    df["x"] = 1.0 + d * np.where(np.arange(40) % 2 == 0, 1.0, -1.0)
+    x = df["x"].to_numpy()
+    ratio = x.std() / (2.0**16 * EPS * np.abs(x).max())
+    assert (ratio <= 1.0) == constant and 0.25 < ratio < 4.0
+    mom = ds.moments(space_of(0), df)
+    j = [t.name for t in mom.terms].index("x[t]")
+    assert mom.fit([j]).ok != constant
+    if constant:
+        np.testing.assert_array_equal(mom.rows[:, 1 + j], 0.0)
+        assert mom.scale[j] == 1.0
+    else:
+        assert mom.scale[j] == pytest.approx(x.std(), rel=1e-6)
+        assert mom.fit([j]).pivot[0] == pytest.approx(1.0, abs=1e-12)
+
+
+def test_issue_41_a_fixed_term_constant_up_to_rounding_is_refused_by_name():
+    X, y, F = brute.generate(5, n=30, p=2, f=1)
+    F[:, 0] = 3.0 + 1e-13 * np.arange(30)  # 1700 eps of 3, below 2^16 eps
+    with pytest.raises(ds.CandidatesError, match=r"fixed term f0\[t\] is collinear") as err:
+        ds.moments(space_of(1), frame_of(X, y, F))
+    assert err.value.series == "f0"

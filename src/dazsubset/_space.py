@@ -26,7 +26,16 @@ from dazsubset._errors import CandidatesError
 if TYPE_CHECKING:
     from dazsubset._candidates import Candidates
 
-__all__ = ["BoundCandidates", "Sample", "Term", "bind"]
+__all__ = ["CONSTANT", "BoundCandidates", "Sample", "Term", "bind", "constant"]
+
+CONSTANT = 2.0**16 * float(np.finfo(np.float64).eps)
+"""A column is constant on the sample when its spread is at most this share of its size.
+
+``std <= CONSTANT * max|x|`` (divisor n), about 1.5e-11: a spread of at most 2^16 units in
+the last place of its values, which is rounding, such as the differences of
+``5 + 0.1 t`` or of a level near 1e4 (design §5.1, D37, #41). Standardising such a
+column would give rounding unit variance.
+"""
 
 # A PeriodIndex's frequency, as pandas prints it, and the frequency dazmodel writes.
 _FREQUENCIES = {"M": "M", "Q-DEC": "Q", "Y-DEC": "Y", "A-DEC": "Y"}
@@ -462,10 +471,29 @@ def bind(c: Candidates, df: pd.DataFrame) -> BoundCandidates:
                 f"{term.name}: {err}", series=err.series, period=err.period
             ) from err
     frame = pd.DataFrame(data, index=index[lo : hi + 1])
+    # A sample of one period has no spread to judge; the criteria refuse it (K < n).
+    y = frame[target.name].to_numpy(dtype=np.float64)[: end - lo + 1]
+    if len(y) > 1 and constant(y.reshape(-1, 1))[0]:
+        raise CandidatesError(
+            f"the target {target.name} is constant on the sample, {label(lo)} to {label(end)}: "
+            f"its standard deviation, {float(y.std()):.3g}, is at most {CONSTANT:.3g} of its "
+            "largest absolute value, so no model can explain it (#43)",
+            series=c.target,
+        )
 
     cost = _cost(columns, [*fixed_series, *names], observed, c.holdout, index, frequency, label)
     cost = cost.loc[sorted(cost.index, key=lambda s: (-cost.loc[s, "lost"], s))]
     return BoundCandidates(c, sample, target, tuple(fixed), tuple(terms), frame, cost)
+
+
+def constant(columns: np.ndarray) -> np.ndarray:
+    """Which columns of an (n, m) array are constant up to rounding (`CONSTANT`, #41)."""
+    columns = np.asarray(columns, dtype=np.float64)
+    if columns.shape[0] == 0:
+        return np.ones(columns.shape[1], dtype=bool)
+    spread = columns.std(axis=0)
+    size = np.max(np.abs(columns), axis=0)
+    return (spread <= CONSTANT * size) | (np.ptp(columns, axis=0) == 0.0)
 
 
 def _distinct_names(target: Term, fixed: list[Term], terms: list[Term]) -> None:

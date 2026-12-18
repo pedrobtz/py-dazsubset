@@ -213,7 +213,11 @@ Settled 2026-12-17 (Stage 2), where this section left the API open:
   deviation with divisor n. A column constant on the sample is shifted
   by its value and not scaled, so it is exactly zero and the pivot test
   (§5.3) refuses every subset that holds it; dividing by a standard
-  deviation made of rounding would give it unit variance.
+  deviation made of rounding would give it unit variance. Amended
+  2026-12-18 (#41, D37): constant means constant up to rounding, a
+  standard deviation of at most 2^16 ε (about 1.5e-11) of the column's
+  largest absolute value; a target so on the sample is refused at
+  binding (#43).
 - **Blocks** are the sample's periods, by position 0 to n − 1, holdout
   excluded: `mom.block(b)` is `M_b`, and `mom.union(blocks)` is `M_U`
   for distinct positions, a mask or a slice, formed from the rows.
@@ -1965,6 +1969,20 @@ Each decision has its date and, where it came from the review of
   RSS by less than the allowance (a sample a row short at
   1 − R² < 1e-10) passes, which no check on an RSS known only to that
   rounding can catch, and shows on every other search.
+- **D37 (2026-12-18, #41, #43), constant up to rounding:** a column of
+  `[F, X, y]` is constant on the sample when its standard deviation
+  (divisor n) is at most `CONSTANT = 2^16 ε`, about 1.5e-11, of its
+  largest absolute value there (`_space.constant`): a candidate so is
+  set to exactly zero and refused in every subset by the pivot test, as
+  an exactly constant one was; a fixed term so is refused by name; a
+  target so is refused by `bind` with `ds.CandidatesError` when the
+  sample has two periods or more (§5.1). The differences of `5 + 0.1 t`
+  have a spread of 5e-16 that standardisation turned into unit
+  variance, so the term was scored and its refit failed; `3 + 1e-13 t`
+  spreads over 1,700 ε, and the differences of a level near 1e4 over
+  about 45,000 ε. 2^16 ε leaves a column 16 bits of resolution, far
+  finer than any series measured; a constant target ran the whole search
+  and then failed the export on a score of −∞.
 
 ## 16. Roadmap
 
