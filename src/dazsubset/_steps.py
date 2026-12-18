@@ -103,7 +103,9 @@ class Context:
     chain : numpy.ndarray of str
         Shape (p,): each term's chain in `dazmodel`'s text form (empty for none).
     sign : numpy.ndarray of int
-        Shape (p,): the expected sign of each term's series, -1, 0 or 1.
+        Shape (p,): the expected sign of each term in force, -1, 0 or 1: its
+        series' declared sign, overridden by `ds.sign` rules, and 0 for an excluded
+        term (``ctx.rules.sign``, #46).
     tags : Mapping of str to numpy.ndarray of bool
         For each tag, which terms carry it, shape (p,).
     rules : RuleSet
@@ -868,7 +870,10 @@ DEFAULTS: dict[str, type] = {
 
 
 def context_arrays(moments: Moments) -> dict[str, Any]:
-    """The candidate metadata of `Context` as read-only arrays (design §6.3)."""
+    """The candidate metadata of `Context` as read-only arrays (design §6.3).
+
+    ``sign`` is not here: it is the rules' (``RuleSet.sign``, #46).
+    """
     terms = moments.terms
     series = [t.series for t in terms]
     names = sorted(set(series))
@@ -881,6 +886,5 @@ def context_arrays(moments: Moments) -> dict[str, Any]:
         "base": readonly(base),
         "lag": readonly(np.array([t.lag for t in terms], dtype=np.intp)),
         "chain": readonly(np.array([str(t.chain) for t in terms], dtype=str).reshape(len(terms))),
-        "sign": readonly(np.array([t.sign for t in terms], dtype=np.int8)),
         "tags": MappingProxyType(tags),
     }

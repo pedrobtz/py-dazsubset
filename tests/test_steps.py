@@ -340,6 +340,47 @@ def test_the_context_holds_the_moments_and_the_terms_as_arrays():
         ctx.tags["h"] = ctx.tags["g"]
 
 
+def test_issue_46_a_custom_step_reads_the_signs_in_force():
+    # ctx.sign is the sign each term must have, as the rules apply it: the declared
+    # sign, overridden by ds.sign (by series, then by form), and 0 for an excluded
+    # term. Oracle: the signs written by hand from the declaration and the rules.
+    df = frame(8, ["y", "a", "b", "c"], n=30)
+    space = ds.Candidates(
+        "y",
+        chains={"*": ["", "diff(lag=1)"]},
+        lags={"*": [0]},
+        signs={"a": 1, "b": -1, "c": 1},
+    )
+    mom = ds.moments(space, df)
+    seen = []
+
+    def spy(batch, ctx):
+        seen.append(ctx)
+        return np.ones(len(batch.idx), dtype=bool)
+
+    rules = [
+        ds.one_per_base(),
+        ds.sign("a", -1),
+        ds.sign("b", 1, chain="diff(lag=1)"),
+        ds.exclude("c"),
+    ]
+    ds.engine.naive(filter=spy)(mom, k=1, rules=rules, top=4)
+    # terms: a[t], diff(a)[t], b[t], diff(b)[t], c[t], diff(c)[t]
+    want = {
+        ("a", ""): -1,
+        ("a", "diff(lag=1)"): -1,
+        ("b", ""): -1,
+        ("b", "diff(lag=1)"): 1,
+        ("c", ""): 0,
+        ("c", "diff(lag=1)"): 0,
+    }
+    assert seen
+    for ctx in seen:
+        assert ctx.sign.tolist() == [want[(t.series, str(t.chain))] for t in mom.terms]
+        np.testing.assert_array_equal(ctx.sign, ctx.rules.sign)
+        assert not ctx.sign.flags.writeable
+
+
 # --- what a step must return -------------------------------------------------------------
 
 

@@ -636,7 +636,7 @@ class RuleSet:
     one_per_base : bool
     sign : numpy.ndarray of int
         Shape (p,): each term's expected sign, the declaration's with `Sign` rules
-        applied; 0 for none.
+        applied; 0 for none and for an excluded term. ``ctx.sign`` is this array.
     labels : tuple of str
         The data rules, in the order they reject: the keys of the attrition counts.
     """

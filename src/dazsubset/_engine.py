@@ -610,6 +610,7 @@ def make_contexts(
         rng=np.random.default_rng(seed),
         batch=batch,
         rules=ruleset,
+        sign=readonly(np.array(ruleset.sign, dtype=np.int8)),  # the signs in force (#46)
         **context_arrays(moments),
     )
     return [replace(base, k=size) for size in sizes]
