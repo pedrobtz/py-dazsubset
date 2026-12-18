@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- **Renamed parameters** (#61, D41), with no deprecation since nothing
+  is released:
+
+  | Before | Now |
+  | --- | --- |
+  | `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=)` | `ds.engine.naive(enumerate_step=, filter_step=, fit_step=, score_step=, keep_step=)` |
+  | `ds.at_least(m)`, `ds.at_most(m)` | `ds.at_least(value)`, `ds.at_most(value)` |
+  | `ds.max_abs_corr(r)`, `ds.max_vif(v)` | `ds.max_abs_corr(value)`, `ds.max_vif(value)` |
+  | `ds.sign(series, sign)` | `ds.sign(series, value)` |
+  | `engine(moments, k)`, `ds.finalists(moments, ...)`, `ds.rules.ruleset(rules, moments)` | `engine(mom, k)`, `ds.finalists(mom, ...)`, `ds.rules.ruleset(rules, mom)` |
+
+  `NaiveEngine`'s repr names the steps the same way. The records in the
+  file (`set.search.steps`, the rules' `to_dict()`) do not change, so no
+  search id moves. `ds.search(engine=)` keeps its name.
+- Suggestions and questions from the review of 7bcf7aa (#17):
+  - The engine checks before the first batch, refusing with
+    `ValueError`: a size its enumerate step cannot count (no
+    `count(ctx)`) unless `allow_large=True`; a size whose models leave
+    no residual (K of at least n), whatever the score; and a search of
+    which the rules admit no subset at any size, such as `k` above the
+    number of terms. A range with some empty sizes still runs (#52, D42).
+  - `engine="compiled"` raises `NotImplementedError` (#63, D44).
+  - The VIF of a model's only term, with no fixed terms, is exactly 1,
+    so `max_vif(1)` admits every one-term model (#55, D43).
+  - A custom enumerate step's rows are checked by their width with the
+    required terms, so a required term given again is the step's error;
+    the rescoring's errors about kept rows name the keep step (#51).
+  - A search restores Python's default SIGINT handler when the previous
+    one was not installed from Python, instead of raising `TypeError`
+    (#53).
+  - `Moments.bound` (a `BoundCandidates`) is read-only, and
+    `Finalist.to_statsmodels()` returns a copy (#54, D45).
+  - Two Ctrl-Cs within one batch count as one: documented in `search`
+    and the guide (#56).
+  - Docstrings: Raises and Returns sections completed and checked by the
+    tests (#59); `rule_from_dict` points at the planned `ds.replay` (#60);
+    public signatures typed as documented (#62).
+
 - Fixes from the review of 7bcf7aa (#17):
   - `save` writes the sidecar as `<file name>.results.<format>`
     (`x.json.results.jsonl`), so `x.json` and `x.dazmodel` keep their

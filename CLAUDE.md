@@ -48,6 +48,15 @@ apply and are not imported.
 
 ## Current state
 
+Review suggestions (#51 to #63, 2026-12-18, D41 to D45): the public
+parameters renamed before 0.1.0 (`ds.engine.naive(enumerate_step=,
+filter_step=, fit_step=, score_step=, keep_step=)`, `value` for the
+rules' limits and `ds.sign`, `mom` for the moments), the engine's checks
+before the first batch (an uncounted size needs `allow_large`, K < n for
+every size, a search with no subset refused), `engine="compiled"` a
+`NotImplementedError`, one term's VIF exactly 1, `BoundCandidates`
+read-only and `to_statsmodels()` a copy, and every Raises and Returns
+section checked by `tests/test_docs.py`.
 Stage 10 (#15, 2026-12-17): full CI, green on every leg of the full
 profile; the coverage floor, 99%, set in the quick and full test jobs
 (`--cov-fail-under`); and #28: the refit's RSS check allows the
@@ -169,7 +178,8 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
 - `_candidates.py`: `Candidates`, the frozen declaration (no data, D16),
   `Trend` and `trend`; `to_dict()` / `from_dict()`, equality by
   `dm.canonical(to_dict())`.
-- `_space.py`: `Candidates.bind(df)` gives `BoundCandidates` with
+- `_space.py`: `Candidates.bind(df)` gives `BoundCandidates` (read-only,
+  D45) with
   `target`, `fixed`, `terms` (`Term`), `sample` (`Sample`), `X`, `y`, `F`,
   `frame` and `sample_cost()`. It finds each column's periods by
   arithmetic first, then computes the columns with `dazmodel`'s chains on
@@ -204,26 +214,28 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `reference(moments, rules)`, the reference rows.
 - `_rules.py` (public as `ds.rules`, constructors at the top level): the
   frozen rule classes with `to_dict()`, `rule_from_dict`, and
-  `ruleset(rules, moments, sizes)`, which resolves names and gives the
+  `ruleset(rules, mom, sizes)`, which resolves names and gives the
   `RuleSet` steps read as `ctx.rules`: `required`, `excluded`,
   `searchable`, `sign` (in force), `labels`; `admits` (structural),
   `count(k)` (exact, by a count over series, remembered: τ_k), `families` (for
   `Combinations`) and `verdict` (the first rule each row fails, in the
   fixed order `max_abs_corr`, custom, collinear, `max_vif`, signs).
-- `_engine.py` (public as `ds.engine`): `naive(...)` and `NaiveEngine`
-  (binds the rules, counts, refuses above `LIMIT`, adds the required
+- `_engine.py` (public as `ds.engine`): `naive(enumerate_step=, ...,
+  keep_step=)` and `NaiveEngine` (binds the rules, `check_sizes` and
+  `check_size` before the first batch: no residual, no subset at any
+  size, above `LIMIT` or not counted, D42; adds the required
   terms to each row, runs each batch through the rules, a custom filter,
   the fit, score and keep, tallying the attrition, then `rescore` and
   `order`, the one tie rule); `Ranking` (with `attrition`, `aic`, `bic`,
   `family`, `leaders()`, `n`, `tau`, `reference`), `Attrition`;
   `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
-  refusal of `"compiled"`. For `ds.search`: `NaiveEngine._run` (the
+  refusal of `"compiled"` (`NotImplementedError`, D44). For `ds.search`: `NaiveEngine._run` (the
   search with `progress` and a `stop` it reads before each batch, giving
   a `Run` with `complete`; a batch's counts are merged only once it has
   been through every step), `with_score` (`rank=`, refused when the
   engine was given its own score), `make_contexts` and `judge` (one
   subset through the data rules, filter, fit and score, for `explain`).
-- `_refit.py`: `finalists(moments, df, ranking, rules=, maxlags=)`, the
+- `_refit.py`: `finalists(mom, df, ranking, rules=, maxlags=)`, the
   refit of each entry (statsmodels OLS of the bound `y` on `const`, `F`
   and the subset's columns, HAC with `newey_west(n)` lags by default),
   `check_rss` against `stage1_rss` (the OLS fit from the moments, whatever
@@ -330,9 +342,12 @@ brute force, `partial_corr` (lstsq residuals on `[1, F]`, then
 `signs`, `collinear` and `first_rejection`, in the attrition's order;
 `between` draws a threshold between two neighbouring values so rounding
 cannot decide a verdict. Rule tests search with `top` above every count
-and `keep=ds.steps.TopN()`, so the scored set is compared whole; tests
-of Stage 3's behaviour pin `score=RSS()` and `keep=TopN()` (the old
-defaults). `tests/test_criteria.py` holds AIC, BIC and EBIC to
+and `keep_step=ds.steps.TopN()`, so the scored set is compared whole;
+tests of Stage 3's behaviour pin `score_step=RSS()` and
+`keep_step=TopN()` (the old defaults). A custom enumeration without
+`count(ctx)` is searched with `allow_large=True` (D42), and a property
+test whose rules leave no subset at any size asserts the refusal against
+its oracle's empty count. `tests/test_criteria.py` holds AIC, BIC and EBIC to
 statsmodels' `aic` and `bic` plus `2γ log τ_k`, τ_k counted by
 `rulebrute.models`, with a model's own κ for the tolerance (spaces of
 several terms per series hold exactly collinear triples, so the space's
