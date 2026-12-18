@@ -261,7 +261,7 @@ class Finalist:
 
 
 def finalists(
-    moments: Moments,
+    mom: Moments,
     df: pd.DataFrame,
     ranking: Ranking,
     *,
@@ -272,7 +272,7 @@ def finalists(
 
     Parameters
     ----------
-    moments : Moments
+    mom : Moments
         The moments the ranking was searched on (`ds.moments(space, df)`).
     df : pandas.DataFrame
         The frame they were bound from, in levels: `dm.from_statsmodels` rebuilds
@@ -305,24 +305,22 @@ def finalists(
         A frame that does not reproduce the bound columns, from
         `dm.from_statsmodels`.
     """
-    if not isinstance(moments, Moments):
-        raise TypeError(
-            f"finalists refits from ds.Moments (ds.moments(space, df)), not {moments!r}"
-        )
+    if not isinstance(mom, Moments):
+        raise TypeError(f"finalists refits from ds.Moments (ds.moments(space, df)), not {mom!r}")
     if not isinstance(ranking, Ranking):
         raise TypeError(f"finalists refits the entries of a Ranking (an engine's), not {ranking!r}")
     if not isinstance(df, pd.DataFrame):
         raise TypeError(
             f"df is the pandas DataFrame the moments were bound from, not {type(df).__name__}"
         )
-    done, failed = refits(moments, df, ranking, rules=rules, maxlags=maxlags)
+    done, failed = refits(mom, df, ranking, rules=rules, maxlags=maxlags)
     if failed:
         raise failed[0]
     return done
 
 
 def refits(
-    moments: Moments,
+    mom: Moments,
     df: pd.DataFrame,
     ranking: Ranking,
     *,
@@ -334,9 +332,9 @@ def refits(
     The finalists are ranked 1, 2, ... in the ranking's order among those whose refit
     passed; each failure is the `RefitError` of an entry, in the ranking's order.
     """
-    bound = moments.bound
-    lags = _maxlags(maxlags, moments.n)
-    names = [t.name for t in moments.terms]
+    bound = mom.bound
+    lags = _maxlags(maxlags, mom.n)
+    names = [t.name for t in mom.terms]
     for i, idx in enumerate(ranking.idx):
         if any(not 0 <= j < len(names) for j in idx) or tuple(names[j] for j in idx) != tuple(
             ranking.terms[i]
@@ -346,16 +344,16 @@ def refits(
                 f"[{', '.join(ranking.terms[i])}], is not a subset of their terms"
             )
     sizes = sorted({int(k) for k in ranking.k})
-    sign = _rules.ruleset(rules, moments, sizes).sign
+    sign = _rules.ruleset(rules, mom, sizes).sign
     y, F, X = bound.y, bound.F, bound.X
     target = {"series": bound.target.series, "chain": [dict(o) for o in bound.target.chain]}
     out: list[Finalist] = []
     failed: list[RefitError] = []
     for i, idx in enumerate(ranking.idx):
-        _criteria.parameters(len(idx), moments)
+        _criteria.parameters(len(idx), mom)
         terms = tuple(ranking.terms[i])
-        stage1 = stage1_rss(moments, idx)  # the fit again: tests move this one alone
-        rounding = rounding_scale(moments, stage1_fit(moments, idx))
+        stage1 = stage1_rss(mom, idx)  # the fit again: tests move this one alone
+        rounding = rounding_scale(mom, stage1_fit(mom, idx))
         result = _ols(y, F, X.iloc[:, list(idx)], lags)
         rank = len(out) + 1
         try:

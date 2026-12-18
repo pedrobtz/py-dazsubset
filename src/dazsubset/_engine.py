@@ -308,19 +308,19 @@ def _check_step(kind: str, step: Any) -> Any:
 
 def naive(
     *,
-    enumerate: Any = None,
-    filter: Any = None,
-    fit: Any = None,
-    score: Any = None,
-    keep: Any = None,
+    enumerate_step: Any = None,
+    filter_step: Any = None,
+    fit_step: Any = None,
+    score_step: Any = None,
+    keep_step: Any = None,
     batch: int = BATCH,
 ) -> NaiveEngine:
     """The naive engine, from its five steps (design §6.1, §6.3).
 
     Parameters
     ----------
-    enumerate, filter, fit, score, keep
-        The steps; each one not given is its default (`ds.steps.Combinations`,
+    enumerate_step, filter_step, fit_step, score_step, keep_step
+        The steps, named by their kind (design §6.3, D41); each one not given is its default (`ds.steps.Combinations`,
         `Rules`, `OLS`, `EBIC`, `Families`), so ``naive()`` is the reference engine. A
         step is a callable with its step's signature, or an instance of a subclass
         of its base class; a keep step is always a `ds.steps.Keep`.
@@ -331,10 +331,16 @@ def naive(
     Returns
     -------
     NaiveEngine
-        Called as ``engine(moments, k, rules=None, top=50, variants=3, seed=0,
+        Called as ``engine(mom, k, rules=None, top=50, variants=3, seed=0,
         allow_large=False)``.
     """
-    given = {"enumerate": enumerate, "filter": filter, "fit": fit, "score": score, "keep": keep}
+    given = {
+        "enumerate": enumerate_step,
+        "filter": filter_step,
+        "fit": fit_step,
+        "score": score_step,
+        "keep": keep_step,
+    }
     steps = {kind: _check_step(kind, step) for kind, step in given.items()}
     return NaiveEngine(
         steps,
@@ -372,7 +378,7 @@ class Run:
 class NaiveEngine:
     """The naive engine: NumPy batches through five steps (design §6.1, §6.3).
 
-    Built by `naive`, and called as ``engine(moments, k, *, rules=None, top=50,
+    Built by `naive`, and called as ``engine(mom, k, *, rules=None, top=50,
     variants=3, seed=0, allow_large=False)`` to give a `Ranking`.
 
     Parameters
@@ -421,12 +427,12 @@ class NaiveEngine:
         }
 
     def __repr__(self) -> str:
-        steps = ", ".join(f"{kind}={describe(s)}" for kind, s in self._steps.items())
+        steps = ", ".join(f"{kind}_step={describe(s)}" for kind, s in self._steps.items())
         return f"<NaiveEngine {steps}, batch={self._batch}>"
 
     def __call__(
         self,
-        moments: Moments,
+        mom: Moments,
         k: Any,
         *,
         rules: Any = None,
@@ -439,7 +445,7 @@ class NaiveEngine:
 
         Parameters
         ----------
-        moments : Moments
+        mom : Moments
             The moments of the bound declaration (`ds.moments`).
         k : int or (int, int)
             The subset size, or the sizes lo to hi, both included; at least 1.
@@ -468,7 +474,7 @@ class NaiveEngine:
             Rules the candidates cannot hold (`ds.rules.ruleset`).
         """
         return self._run(
-            moments,
+            mom,
             k,
             rules=rules,
             top=top,
@@ -479,7 +485,7 @@ class NaiveEngine:
 
     def _run(
         self,
-        moments: Moments,
+        mom: Moments,
         k: Any,
         *,
         rules: Any = None,
@@ -501,22 +507,20 @@ class NaiveEngine:
         before it kept, and ``complete`` is False. Without `stop`, a
         `KeyboardInterrupt` propagates.
         """
-        if not isinstance(moments, Moments):
-            raise TypeError(
-                f"the engine searches ds.Moments (ds.moments(space, df)), not {moments!r}"
-            )
+        if not isinstance(mom, Moments):
+            raise TypeError(f"the engine searches ds.Moments (ds.moments(space, df)), not {mom!r}")
         sizes = _sizes(k)
         top = _integer(top, "top is", 1)
         variants = _integer(variants, "variants is", 1)
         seed = _integer(seed, "seed is", 0)
         if not isinstance(allow_large, bool):
             raise TypeError(f"allow_large is True or False, not {allow_large!r}")
-        ruleset = _rules.ruleset(rules, moments, sizes)
+        ruleset = _rules.ruleset(rules, mom, sizes)
 
         steps = dict(self._steps)
         steps["keep"] = copy.deepcopy(steps["keep"])  # each search starts afresh
         contexts = make_contexts(
-            moments, sizes, ruleset, top=top, variants=variants, seed=seed, batch=self._batch
+            mom, sizes, ruleset, top=top, variants=variants, seed=seed, batch=self._batch
         )
         base = contexts[0]
 
@@ -556,9 +560,9 @@ class NaiveEngine:
         ranking = rescore(steps, contexts, MappingProxyType(counts))
         ranking = replace(
             ranking,
-            n=moments.n,
+            n=mom.n,
             tau=MappingProxyType({ctx.k: ruleset.count(ctx.k) for ctx in contexts}),
-            reference=_criteria.reference(moments, ruleset),
+            reference=_criteria.reference(mom, ruleset),
         )
         out = steps["keep"].shortlist(ranking, base)
         if not isinstance(out, Ranking):
@@ -592,8 +596,8 @@ class NaiveEngine:
                 f"the ranking is given twice: rank= and the engine's own score step "
                 f"{describe(self._steps['score'])}; give one of them"
             )
-        steps = {kind: s for kind, s in self._steps.items() if kind in self._given}
-        return naive(**steps, score=score, batch=self._batch)
+        steps = {f"{kind}_step": s for kind, s in self._steps.items() if kind in self._given}
+        return naive(**steps, score_step=score, batch=self._batch)
 
 
 def make_contexts(

@@ -374,8 +374,8 @@ def halved(batch, ctx):
     ("kw", "replayable"),
     [
         ({}, True),
-        ({"engine": ds.engine.naive(score=ds.bic(), batch=3)}, True),
-        ({"engine": ds.engine.naive(fit=halved)}, False),
+        ({"engine": ds.engine.naive(score_step=ds.bic(), batch=3)}, True),
+        ({"engine": ds.engine.naive(fit_step=halved)}, False),
         ({"rules": [ds.one_per_base(), ds.custom(house)]}, False),
     ],
 )
@@ -387,7 +387,7 @@ def test_a_custom_step_or_rule_marks_the_search_not_replayable(tmp_path, kw, rep
 
 
 def test_a_custom_step_is_recorded_by_name_and_source_in_the_inputs():
-    _, _, res = run(35, 1, top=1, engine=ds.engine.naive(fit=halved))
+    _, _, res = run(35, 1, top=1, engine=ds.engine.naive(fit_step=halved))
     (fit,) = [s for s in res.inputs["steps"] if s["step"] == "fit"]
     assert fit["custom"] == "test_audit:halved"
     assert len(fit["sha256"]) == 64
@@ -405,7 +405,7 @@ class Weighted(ds.steps.Score):
 
 def test_a_record_that_is_not_json_data_is_refused_before_the_search():
     with pytest.raises(ValueError, match=r"not JSON data.*to_dict"):
-        run(35, 1, engine=ds.engine.naive(score=Weighted()))
+        run(35, 1, engine=ds.engine.naive(score_step=Weighted()))
 
 
 # --- custom steps and rules bound to values (#47) ----------------------------------------
@@ -446,13 +446,13 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
         return run(35, 1, top=1, **kw)[2].id
 
     partial = functools.partial
-    a = search_id(engine=ds.engine.naive(filter=partial(thresholded, t=True)))
-    b = search_id(engine=ds.engine.naive(filter=partial(thresholded, t=False)))
+    a = search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=True)))
+    b = search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=False)))
     assert a != b
-    assert a == search_id(engine=ds.engine.naive(filter=partial(thresholded, t=True)))
-    c = search_id(engine=ds.engine.naive(filter=make_filter(2)))
-    d = search_id(engine=ds.engine.naive(filter=make_filter(3)))
-    assert c != d and c == search_id(engine=ds.engine.naive(filter=make_filter(2)))
+    assert a == search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=True)))
+    c = search_id(engine=ds.engine.naive(filter_step=make_filter(2)))
+    d = search_id(engine=ds.engine.naive(filter_step=make_filter(3)))
+    assert c != d and c == search_id(engine=ds.engine.naive(filter_step=make_filter(2)))
     e = search_id(rules=[ds.custom(make_rule(0))])
     f = search_id(rules=[ds.custom(make_rule(1))])
     assert e != f and e == search_id(rules=[ds.custom(make_rule(0))])
@@ -462,7 +462,7 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
     # A partial is named and hashed after its function, its arguments in its state.
     (step,) = [
         s
-        for s in ds.engine.naive(filter=partial(thresholded, t=1)).to_dict()["steps"]
+        for s in ds.engine.naive(filter_step=partial(thresholded, t=1)).to_dict()["steps"]
         if s["step"] == "filter"
     ]
     assert step["custom"] == "test_audit:thresholded"
@@ -472,7 +472,7 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
     )
     assert len(step["state"]) == 64
     # A plain function keeps the record it had: no state.
-    (step,) = [s for s in ds.engine.naive(fit=halved).to_dict()["steps"] if s["step"] == "fit"]
+    (step,) = [s for s in ds.engine.naive(fit_step=halved).to_dict()["steps"] if s["step"] == "fit"]
     assert set(step) == {"step", "custom", "sha256"}
     # A rule bound to values is not rebuilt from the file alone.
     with pytest.raises(ds.RuleError, match="bound to values"):
@@ -488,7 +488,7 @@ def test_issue_47_a_step_bound_to_a_value_that_is_not_data_is_refused():
         return np.full(len(batch.idx), holder is not None)
 
     with pytest.raises(ValueError, match=r"captures holder, a .*Holder.*not JSON data"):
-        run(35, 1, top=1, engine=ds.engine.naive(filter=odd))
+        run(35, 1, top=1, engine=ds.engine.naive(filter_step=odd))
     with pytest.raises(ds.RuleError, match=r"captures holder"):
         ds.custom(odd).to_dict()
 

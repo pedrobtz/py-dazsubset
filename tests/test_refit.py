@@ -340,7 +340,7 @@ def test_issue_28_the_rss_check_holds_when_r2_is_near_1(deficit, near, offset):
     keep = ds.steps.TopN()
     for seed in range(5):
         df, mom = _near_one(seed, deficit, near=near, offset=offset)
-        ranking = ds.engine.naive(score=ds.steps.RSS(), keep=keep)(mom, 3, top=4)
+        ranking = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=keep)(mom, 3, top=4)
         assert (0, 1, 2) in ranking.idx
         if not near:  # with x1 nearly x0, x2 and x3 with one of them can fit better
             assert ranking.idx[0] == (0, 1, 2)
@@ -352,7 +352,7 @@ def test_issue_28_the_rss_check_holds_when_r2_is_near_1(deficit, near, offset):
             _refit.check_rss(refit.ssr, stage1, terms, rounding=rounding)
             allowed = max(1e-8 * stage1, 1e-13 * _rounding(mom, idx) * (1 + 1e-6))
             assert abs(refit.ssr - stage1) <= allowed
-        best = ds.engine.naive(score=ds.steps.RSS(), keep=keep)(mom, 3, top=1)
+        best = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=keep)(mom, 3, top=1)
         (f,) = ds.finalists(mom, df, best)
         assert f.idx == best.idx[0] == ranking.idx[0]
 
@@ -399,7 +399,7 @@ def test_the_stage_1_rss_is_the_ols_fit_from_the_moments_whatever_the_fit_step()
 
     df = frame(6, SERIES, n=60)
     mom = ds.moments(_space(), df)
-    ranking = ds.engine.naive(fit=halved)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
+    ranking = ds.engine.naive(fit_step=halved)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
     for f, rss in zip(ds.finalists(mom, df, ranking.leaders()), ranking.leaders().rss, strict=True):
         assert f.rss == mom.fit(f.idx).rss
         assert f.rss == pytest.approx(2.0 * rss, rel=1e-12)
@@ -523,7 +523,7 @@ def test_finalists_are_ranked_and_named_after_the_target_series():
 def test_a_ranking_without_families_has_finalists_without_one():
     df = frame(10, SERIES, n=60)
     mom = ds.moments(_space(), df)
-    ranking = ds.engine.naive(keep=ds.steps.TopN())(mom, 1, top=2)
+    ranking = ds.engine.naive(keep_step=ds.steps.TopN())(mom, 1, top=2)
     finals = ds.finalists(mom, df, ranking)
     assert [f.family for f in finals] == [None] * len(ranking)
 
@@ -698,7 +698,7 @@ def test_a_finalist_needs_more_rows_than_coefficients():
     df = pd.DataFrame(rng.standard_normal((5, 5)), index=index, columns=["y", *"abcd"])
     space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score=ds.steps.RSS(), keep=ds.steps.TopN())(mom, 4, top=1)
+    ranking = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=ds.steps.TopN())(mom, 4, top=1)
     with pytest.raises(ValueError, match="more rows than coefficients"):
         ds.finalists(mom, df, ranking)
 
@@ -712,7 +712,7 @@ def test_a_collinear_subset_has_no_refit():
     X, y, F = brute.generate(13, n=40, p=3, collinear=True)
     df = frame_of(X, y, F)
     mom = ds.moments(space_of(0), df)
-    ranking = ds.engine.naive(fit=everything, keep=ds.steps.TopN())(mom, 3, top=1)
+    ranking = ds.engine.naive(fit_step=everything, keep_step=ds.steps.TopN())(mom, 3, top=1)
     assert ranking.idx == ((0, 1, 2),)
     with pytest.raises(ValueError, match="collinear"):
         ds.finalists(mom, df, ranking)

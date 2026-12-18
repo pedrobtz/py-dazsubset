@@ -388,7 +388,7 @@ def test_a_custom_rule_and_a_custom_filter_are_named():
         45,
         1,
         rules=[ds.one_per_base(), ds.custom(lagged)],
-        engine=ds.engine.naive(filter=no_c),
+        engine=ds.engine.naive(filter_step=no_c),
         top=1,
     )
     e = res.explain(["a[t-1]"])
@@ -456,7 +456,7 @@ def test_explain_refuses_what_is_not_a_model_of_the_candidates(terms, error, mat
 
 
 def test_without_families_a_model_is_a_finalist_or_kept_by_its_entry():
-    _, _, res = run(50, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=2)
+    _, _, res = run(50, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=2)
     r = res.ranking
     second = res.explain(list(r.idx[1]))
     assert (second.status, second.rank, second.entry, second.family) == ("finalist", 2, 2, None)
@@ -491,10 +491,10 @@ class SeesGinv(ds.steps.EBIC):
 def test_a_model_a_custom_fit_step_refuses_is_rejected_by_the_fit_step():
     # Stage 9, coverage. Oracle: the default engine's full list less the models with
     # c[t], whose scores the custom step, the same OLS, leaves as they were.
-    keep = ds.engine.naive(keep=ds.steps.TopN())
+    keep = ds.engine.naive(keep_step=ds.steps.TopN())
     _, _, full = run(51, (1, 2), engine=keep, top=1000)
     SeesGinv.seen = []
-    refuses = ds.engine.naive(fit=RefusesC(), score=SeesGinv(), keep=ds.steps.TopN())
+    refuses = ds.engine.naive(fit_step=RefusesC(), score_step=SeesGinv(), keep_step=ds.steps.TopN())
     _, _, res = run(51, (1, 2), engine=refuses, top=1000)
     # The rows the fit step kept reach the score step with their G_SS⁻¹.
     assert SeesGinv.seen and max(SeesGinv.seen) < 1e-8
@@ -511,7 +511,7 @@ def test_a_model_a_custom_fit_step_refuses_is_rejected_by_the_fit_step():
 def test_a_model_the_top_n_keep_step_did_not_keep_says_so():
     # Stage 9, coverage. Oracle: the same search keeping every model, whose entry for
     # the model holds its score.
-    engine = ds.engine.naive(keep=ds.steps.TopN())
+    engine = ds.engine.naive(keep_step=ds.steps.TopN())
     _, _, res = run(52, (1, 2), engine=engine, top=2)
     _, _, full = run(52, (1, 2), engine=engine, top=1000)
     last = full.ranking.idx[-1]
@@ -549,7 +549,7 @@ def test_a_custom_keep_step_with_families_is_explained_as_families_are():
     # among the subsets it kept, which the rescoring skips. Oracle: the same search
     # with ds.steps.Families itself.
     _, _, ref = run(53, (1, 2), top=2, variants=1)
-    _, _, res = run(53, (1, 2), engine=ds.engine.naive(keep=Delegated()), top=2, variants=1)
+    _, _, res = run(53, (1, 2), engine=ds.engine.naive(keep_step=Delegated()), top=2, variants=1)
     assert res.ranking.idx == ref.ranking.idx
     assert res.ranking.family.tolist() == ref.ranking.family.tolist()
     reasons = []

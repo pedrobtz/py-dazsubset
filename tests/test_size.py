@@ -38,7 +38,7 @@ def enumerated(mom, k, one_per_base, batch):
         seen.append(batch_.idx.copy())
         return np.ones(len(batch_.idx), dtype=bool)
 
-    engine = ds.engine.naive(filter=spy, batch=batch)
+    engine = ds.engine.naive(filter_step=spy, batch=batch)
     ranking = engine(mom, k=k, rules=[ds.one_per_base()] if one_per_base else [], top=1)
     rows = np.concatenate(seen) if seen else np.empty((0, k), dtype=int)
     return rows, ranking, [len(r) for r in seen]
@@ -87,7 +87,7 @@ def test_the_engine_counts_each_size_from_the_series(one_per_base):
 
 def test_a_custom_enumeration_has_no_count():
     mom = ds.moments(space_of_groups([2, 2]), frame(1, ["y", "s0", "s1"], n=20))
-    ranking = ds.engine.naive(enumerate=lambda ctx: iter([np.array([[0]])]))(mom, k=1, top=1)
+    ranking = ds.engine.naive(enumerate_step=lambda ctx: iter([np.array([[0]])]))(mom, k=1, top=1)
     assert dict(ranking.counts) == {1: None}
 
 
@@ -179,7 +179,7 @@ def test_the_engine_refuses_a_space_above_the_limit_before_enumerating(monkeypat
             calls.append(ctx.k)
             yield from super().__call__(ctx)
 
-    engine = ds.engine.naive(enumerate=Spy())
+    engine = ds.engine.naive(enumerate_step=Spy())
     if refused:
         with pytest.raises(ValueError, match=r"56 subsets.*limit of 55.*allow_large=True"):
             engine(mom, k=(1, 4), top=1)

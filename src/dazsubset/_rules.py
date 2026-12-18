@@ -424,32 +424,32 @@ def one_per_base() -> OnePerBase:
     return OnePerBase()
 
 
-def at_least(m: int, *, tag: str | None = None, of: Iterable[str] | None = None) -> AtLeast:
-    """At least `m` terms of the series of a tag, or of the series listed (design §7.2).
+def at_least(value: int, *, tag: str | None = None, of: Iterable[str] | None = None) -> AtLeast:
+    """At least `value` terms of the series of a tag, or of the series listed (design §7.2).
 
     Parameters
     ----------
-    m
+    value
         A number of terms, 0 or more. Required terms count.
     tag, of
         One of them: a tag of the declaration, or a list of series.
     """
-    return AtLeast(m, tag=tag, of=None if of is None else _listed(of))
+    return AtLeast(value, tag=tag, of=None if of is None else _listed(of))
 
 
-def at_most(m: int, *, tag: str | None = None, of: Iterable[str] | None = None) -> AtMost:
-    """At most `m` terms of the series of a tag, or of the series listed (design §7.2).
+def at_most(value: int, *, tag: str | None = None, of: Iterable[str] | None = None) -> AtMost:
+    """At most `value` terms of the series of a tag, or of the series listed (design §7.2).
 
     ``at_most(1, of=["gdp", "gdi"])`` excludes the pair. Required terms count.
 
     Parameters
     ----------
-    m
+    value
         A number of terms, 0 or more. Required terms count.
     tag, of
         One of them: a tag of the declaration, or a list of series.
     """
-    return AtMost(m, tag=tag, of=None if of is None else _listed(of))
+    return AtMost(value, tag=tag, of=None if of is None else _listed(of))
 
 
 def _listed(of: Any) -> Any:
@@ -458,44 +458,44 @@ def _listed(of: Any) -> Any:
     return tuple(of)
 
 
-def max_abs_corr(r: float) -> MaxAbsCorr:
-    """No two terms whose absolute partial correlation, given the fixed terms, exceeds `r`.
+def max_abs_corr(value: float) -> MaxAbsCorr:
+    """No two terms whose absolute partial correlation, given the fixed terms, exceeds `value`.
 
     Parameters
     ----------
-    r
-        From 0 to 1; a correlation of exactly `r` passes (design §5.3, §7.2).
+    value
+        From 0 to 1; a correlation of exactly `value` passes (design §5.3, §7.2).
     """
-    return MaxAbsCorr(r)
+    return MaxAbsCorr(value)
 
 
-def max_vif(v: float) -> MaxVIF:
-    """No term whose variance inflation factor exceeds `v` (design §5.3, §7.2).
+def max_vif(value: float) -> MaxVIF:
+    """No term whose variance inflation factor exceeds `value` (design §5.3, §7.2).
 
     Parameters
     ----------
-    v
-        1 or more, finite; a VIF of exactly `v` passes.
+    value
+        1 or more, finite; a VIF of exactly `value` passes.
     """
-    return MaxVIF(v)
+    return MaxVIF(value)
 
 
-def sign(series: str, sign: int, *, chain: Any = None) -> Sign:
+def sign(series: str, value: int, *, chain: Any = None) -> Sign:
     """The expected sign of a series' coefficients, or of one form of it (design §7.1).
 
     Parameters
     ----------
     series
         A candidate series.
-    sign
-        -1, 0 (no expectation) or 1. A model is rejected when a term with a sign
-        has ``estimate * sign <= 0``.
+    value
+        -1, 0 (no expectation) or 1: the rule's ``sign``. A model is rejected when
+        a term with a sign has ``estimate * sign <= 0``.
     chain
         None for every form of the series; otherwise a chain (text form,
         `dm.Chain` or operation objects), and the sign holds for the terms
         through it, overriding the series' sign.
     """
-    return Sign(series, sign, chain=chain)
+    return Sign(series, value, chain=chain)
 
 
 def custom(fn: Any) -> Custom:
@@ -932,7 +932,7 @@ def _rules(rules: Any) -> tuple[Rule, ...]:
     return out
 
 
-def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
+def ruleset(rules: Any, mom: Moments, sizes: Sequence[int] = ()) -> RuleSet:
     """Bind rules to the moments of a search, for sizes `sizes` (design §7.2).
 
     Names are resolved here: a rule's name is a candidate series or a term's name,
@@ -943,7 +943,7 @@ def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
     ----------
     rules : list of Rule or None
         The rules, as `ds.search` takes them.
-    moments : Moments
+    mom : Moments
         The search's moments, whose terms the names resolve to.
     sizes : sequence of int, optional
         The sizes searched: a signed series is refused when it may enter a model
@@ -964,14 +964,14 @@ def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
         holds it to one.
     """
     given = _rules(rules)
-    terms = moments.terms
+    terms = mom.terms
     p = len(terms)
     series = [t.series for t in terms]
     names = sorted(set(series))
     base = np.array([names.index(s) for s in series], dtype=np.intp).reshape(p)
     by_name = {t.name: j for j, t in enumerate(terms)}
     of_series = {s: [j for j in range(p) if series[j] == s] for s in names}
-    declared = moments.bound.candidates
+    declared = mom.bound.candidates
 
     def lookup(name: str, rule: Rule) -> tuple[str, Any]:
         is_series, is_term = name in of_series, name in by_name
@@ -1114,7 +1114,7 @@ def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
         if isinstance(r, MaxAbsCorr):
             max_corr = r.value
             labels.append("max_abs_corr")
-            corr = _partial_corr(moments)
+            corr = _partial_corr(mom)
     custom_codes = []
     seen_names: dict[str, int] = {}
     for r in custom_rules:
@@ -1139,7 +1139,7 @@ def ruleset(rules: Any, moments: Moments, sizes: Sequence[int] = ()) -> RuleSet:
         one_per_base=one,
         sign=readonly(sign),
         labels=tuple(labels),
-        _moments=moments,
+        _moments=mom,
         _base=readonly(base),
         _m=len(names),
         _met=readonly(has_required),

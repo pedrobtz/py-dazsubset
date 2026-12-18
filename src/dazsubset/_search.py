@@ -66,7 +66,7 @@ def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
     else:
         raise TypeError(
             f"rank is 'ebic', 'bic', ds.ebic(gamma=...) or ds.bic(), not {rank!r}; a "
-            "score of your own is the engine's: ds.engine.naive(score=...)"
+            "score of your own is the engine's: ds.engine.naive(score_step=...)"
         )
     return engine.with_score(step)
 
