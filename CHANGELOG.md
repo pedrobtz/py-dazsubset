@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-18)
 
 The first release. `dazsubset` searches small linear regressions for
 time series (two to five terms out of tens to a few hundred candidates)
@@ -266,3 +266,14 @@ sidecar Parquet.
   the installed metadata; NumPy, pandas, statsmodels and `dazmodel` as
   dependencies, `dazmodel` from a pinned `py-dazmodel` commit until it is
   on PyPI), MIT licence, and CI with a quick and a full profile.
+
+### Known issues
+
+- `dazmodel` 0.1.0's export can refuse a correct finalist whose terms
+  are much larger than its fitted values: series in levels around 10⁴
+  with correlated regressors and offsetting coefficients (#37,
+  pedrobtz/py-dazmodel#102). The search keeps its ranking and the other
+  finalists; the refused one is listed in `res.refit_errors`, with a
+  `RuntimeWarning` and "refit failed" in `res.table()`. The fix is
+  `dazmodel`'s, so a `dazmodel` release with it applies without a new
+  `dazsubset`.
