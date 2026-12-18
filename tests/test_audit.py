@@ -242,7 +242,7 @@ def test_the_search_id_is_the_same_in_another_process():
 @pytest.mark.parametrize("batch", [1, 7])
 def test_the_batch_size_reaches_set_run_but_neither_id(batch):
     _, _, a = run(33, (1, 2), top=3)
-    _, _, b = run(33, (1, 2), top=3, engine=ds.engine.naive(batch=batch))
+    _, _, b = run(33, (1, 2), top=3, engine=ds.engine.numpy(batch=batch))
     assert a.id == b.id
     assert a.run["batch"] == 500_000 and b.run["batch"] == batch
     ma, mb = a.to_modelset(), b.to_modelset()
@@ -300,7 +300,7 @@ def test_set_run_holds_the_versions_the_engine_and_the_timing():
     assert r["versions"]["dazsubset"] == ds.__version__
     assert r["versions"]["dazmodel"] == dm.__version__
     assert r["versions"]["numpy"] == np.__version__
-    assert r["engine"] == "naive"
+    assert r["engine"] == "numpy"
     assert r["threads"] == 1
     assert r["evaluated"] == sum(res.ranking.counts.values())
     assert r["seconds"] >= 0
@@ -346,7 +346,7 @@ def test_what_does_not_change_the_inputs_does_not_move_the_id():
     ids = {
         ds.search(space, df, (1, 2), rules=rules, top=3).id,
         ds.search(space, df, (1, 2), rules=rules, top=3, rank="ebic").id,
-        ds.search(space, df, (1, 2), rules=rules, top=3, engine=ds.engine.naive()).id,
+        ds.search(space, df, (1, 2), rules=rules, top=3, engine=ds.engine.numpy()).id,
         ds.search(space, df, (1, 2), rules=rules, top=3, progress=lambda d, t: None).id,
         ds.search(
             space,
@@ -376,8 +376,8 @@ def halved(batch, ctx):
     ("kw", "replayable"),
     [
         ({}, True),
-        ({"engine": ds.engine.naive(score_step=ds.bic(), batch=3)}, True),
-        ({"engine": ds.engine.naive(fit_step=halved)}, False),
+        ({"engine": ds.engine.numpy(score_step=ds.bic(), batch=3)}, True),
+        ({"engine": ds.engine.numpy(fit_step=halved)}, False),
         ({"rules": [ds.one_per_base(), ds.custom(house)]}, False),
     ],
 )
@@ -389,7 +389,7 @@ def test_a_custom_step_or_rule_marks_the_search_not_replayable(tmp_path, kw, rep
 
 
 def test_a_custom_step_is_recorded_by_name_and_source_in_the_inputs():
-    _, _, res = run(35, 1, top=1, engine=ds.engine.naive(fit_step=halved))
+    _, _, res = run(35, 1, top=1, engine=ds.engine.numpy(fit_step=halved))
     (fit,) = [s for s in res.inputs["steps"] if s["step"] == "fit"]
     assert fit["custom"] == "test_audit:halved"
     assert len(fit["sha256"]) == 64
@@ -407,7 +407,7 @@ class Weighted(ds.steps.Score):
 
 def test_a_record_that_is_not_json_data_is_refused_before_the_search():
     with pytest.raises(ValueError, match=r"not JSON data.*to_dict"):
-        run(35, 1, engine=ds.engine.naive(score_step=Weighted()))
+        run(35, 1, engine=ds.engine.numpy(score_step=Weighted()))
 
 
 # --- custom steps and rules bound to values (#47) ----------------------------------------
@@ -448,13 +448,13 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
         return run(35, 1, top=1, **kw)[2].id
 
     partial = functools.partial
-    a = search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=True)))
-    b = search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=False)))
+    a = search_id(engine=ds.engine.numpy(filter_step=partial(thresholded, t=True)))
+    b = search_id(engine=ds.engine.numpy(filter_step=partial(thresholded, t=False)))
     assert a != b
-    assert a == search_id(engine=ds.engine.naive(filter_step=partial(thresholded, t=True)))
-    c = search_id(engine=ds.engine.naive(filter_step=make_filter(2)))
-    d = search_id(engine=ds.engine.naive(filter_step=make_filter(3)))
-    assert c != d and c == search_id(engine=ds.engine.naive(filter_step=make_filter(2)))
+    assert a == search_id(engine=ds.engine.numpy(filter_step=partial(thresholded, t=True)))
+    c = search_id(engine=ds.engine.numpy(filter_step=make_filter(2)))
+    d = search_id(engine=ds.engine.numpy(filter_step=make_filter(3)))
+    assert c != d and c == search_id(engine=ds.engine.numpy(filter_step=make_filter(2)))
     e = search_id(rules=[ds.custom(make_rule(0))])
     f = search_id(rules=[ds.custom(make_rule(1))])
     assert e != f and e == search_id(rules=[ds.custom(make_rule(0))])
@@ -464,7 +464,7 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
     # A partial is named and hashed after its function, its arguments in its state.
     (step,) = [
         s
-        for s in ds.engine.naive(filter_step=partial(thresholded, t=1)).to_dict()["steps"]
+        for s in ds.engine.numpy(filter_step=partial(thresholded, t=1)).to_dict()["steps"]
         if s["step"] == "filter"
     ]
     assert step["custom"] == "test_audit:thresholded"
@@ -474,7 +474,7 @@ def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
     )
     assert len(step["state"]) == 64
     # A plain function keeps the record it had: no state.
-    (step,) = [s for s in ds.engine.naive(fit_step=halved).to_dict()["steps"] if s["step"] == "fit"]
+    (step,) = [s for s in ds.engine.numpy(fit_step=halved).to_dict()["steps"] if s["step"] == "fit"]
     assert set(step) == {"step", "custom", "sha256"}
     # A rule bound to values is not rebuilt from the file alone.
     with pytest.raises(ds.RuleError, match="bound to values"):
@@ -490,7 +490,7 @@ def test_issue_47_a_step_bound_to_a_value_that_is_not_data_is_refused():
         return np.full(len(batch.idx), holder is not None)
 
     with pytest.raises(ValueError, match=r"captures holder, a .*Holder.*not JSON data"):
-        run(35, 1, top=1, engine=ds.engine.naive(filter_step=odd))
+        run(35, 1, top=1, engine=ds.engine.numpy(filter_step=odd))
     with pytest.raises(ds.RuleError, match=r"captures holder"):
         ds.custom(odd).to_dict()
 

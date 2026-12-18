@@ -38,7 +38,7 @@ def enumerated(mom, k, one_per_base, batch):
         seen.append(batch_.idx.copy())
         return np.ones(len(batch_.idx), dtype=bool)
 
-    engine = ds.engine.naive(filter_step=spy, batch=batch)
+    engine = ds.engine.numpy(filter_step=spy, batch=batch)
     ranking = engine(mom, k=k, rules=[ds.one_per_base()] if one_per_base else [], top=1)
     rows = np.concatenate(seen) if seen else np.empty((0, k), dtype=int)
     return rows, ranking, [len(r) for r in seen]
@@ -74,7 +74,7 @@ def test_the_engine_counts_each_size_from_the_series(one_per_base):
     sizes = [3, 1, 2, 4]
     mom = ds.moments(space_of_groups(sizes), frame(1, ["y", "s0", "s1", "s2", "s3"], n=20))
     rules = [ds.one_per_base()] if one_per_base else []
-    ranking = ds.engine.naive()(mom, k=(1, 5), rules=rules, top=1)
+    ranking = ds.engine.numpy()(mom, k=(1, 5), rules=rules, top=1)
     p = sum(sizes)
     if one_per_base:
         expected = {
@@ -87,7 +87,7 @@ def test_the_engine_counts_each_size_from_the_series(one_per_base):
 
 def test_a_custom_enumeration_has_no_count():
     mom = ds.moments(space_of_groups([2, 2]), frame(1, ["y", "s0", "s1"], n=20))
-    engine = ds.engine.naive(enumerate_step=lambda ctx: iter([np.array([[0]])]))
+    engine = ds.engine.numpy(enumerate_step=lambda ctx: iter([np.array([[0]])]))
     ranking = engine(mom, k=1, top=1, allow_large=True)  # refused without it (#52)
     assert dict(ranking.counts) == {1: None}
 
@@ -184,7 +184,7 @@ def test_the_engine_refuses_a_space_above_the_limit_before_enumerating(monkeypat
             calls.append(ctx.k)
             yield from super().__call__(ctx)
 
-    engine = ds.engine.naive(enumerate_step=Spy())
+    engine = ds.engine.numpy(enumerate_step=Spy())
     if refused:
         with pytest.raises(ValueError, match=r"56 subsets.*limit of 55.*allow_large=True"):
             engine(mom, k=(1, 4), top=1)
@@ -214,7 +214,7 @@ def test_the_refusal_counts_the_subsets_the_structural_rules_admit(monkeypatch, 
     }
     assert by_size == {1: 2, 2: 8, 3: 10, 4: 4}
     monkeypatch.setattr(_engine, "LIMIT", limit)
-    engine = ds.engine.naive()
+    engine = ds.engine.numpy()
     if refused:
         with pytest.raises(ValueError, match=r"24 subsets.*limit of 23"):
             engine(mom, k=(1, 4), rules=rules, top=1)
@@ -252,7 +252,7 @@ def test_issue_52_a_size_the_step_cannot_count_needs_allow_large():
         _engine.check_size({1: 6, 2: None}, allow_large=False)
     _engine.check_size({1: 6, 2: None}, allow_large=True)
     step = Uncounted()
-    engine = ds.engine.naive(enumerate_step=step)
+    engine = ds.engine.numpy(enumerate_step=step)
     mom = six_terms()
     with pytest.raises(ValueError, match=r"test_size:Uncounted cannot count the subsets of size 1"):
         engine(mom, k=(1, 2), top=1)
@@ -268,7 +268,7 @@ def test_issue_52_every_size_leaves_a_residual_before_the_first_batch(score):
     mom = six_terms(n=7)
     assert mom.n == 6 and mom.f == 0
     step = Spy()
-    engine = ds.engine.naive(enumerate_step=step, score_step=score, keep_step=ds.steps.TopN())
+    engine = ds.engine.numpy(enumerate_step=step, score_step=score, keep_step=ds.steps.TopN())
     with pytest.raises(ValueError, match=r"n = 6 rows and K = 6 coefficients \(5 terms"):
         engine(mom, k=(1, 5), top=1)
     assert step.calls == []
@@ -293,16 +293,16 @@ def test_issue_52_a_search_of_no_subset_at_any_size_is_refused(k, rules, free, s
     with pytest.raises(
         ValueError, match=rf"admit no subset of {span} .* leave {free} of the 6 candidate terms"
     ):
-        ds.engine.naive()(mom, k=k, rules=rules, top=1)
+        ds.engine.numpy()(mom, k=k, rules=rules, top=1)
 
 
 def test_issue_52_a_range_with_some_empty_sizes_runs():
     # One size with subsets is enough; the empty ones count 0 in the attrition.
     mom = six_terms()
-    ranking = ds.engine.naive()(mom, k=(1, 2), rules=[ds.at_least(2, of=["s0"])], top=1)
+    ranking = ds.engine.numpy()(mom, k=(1, 2), rules=[ds.at_least(2, of=["s0"])], top=1)
     assert dict(ranking.counts) == {1: 0, 2: 1}
     assert ranking.attrition[1].admitted == 0
-    ranking = ds.engine.naive()(mom, k=(5, 7), top=1)
+    ranking = ds.engine.numpy()(mom, k=(5, 7), top=1)
     assert dict(ranking.counts) == {5: 6, 6: 1, 7: 0}
 
 

@@ -34,7 +34,7 @@ import pandas as pd
 
 from dazsubset import _audit, _criteria, _engine, _refit, _rules
 from dazsubset._candidates import Candidates
-from dazsubset._engine import NaiveEngine, Ranking, describe
+from dazsubset._engine import NumpyEngine, Ranking, describe
 from dazsubset._errors import RefitError
 from dazsubset._fit import ols
 from dazsubset._moments import Moments, moments
@@ -59,7 +59,7 @@ _RANKS: dict[str, Callable[[], Any]] = {"ebic": EBIC, "bic": BIC}
 # --- the arguments -------------------------------------------------------------------------
 
 
-def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
+def _ranked(engine: NumpyEngine, rank: Any) -> NumpyEngine:
     """The engine with the score step `rank` names (design §8.1, §12), or as it is."""
     if rank is None:
         return engine
@@ -72,7 +72,7 @@ def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
     else:
         raise TypeError(
             f"rank is 'ebic', 'bic', ds.ebic(gamma=...) or ds.bic(), not {rank!r}; a "
-            "score of your own is the engine's: ds.engine.naive(score_step=...)"
+            "score of your own is the engine's: ds.engine.numpy(score_step=...)"
         )
     return engine.with_score(step)
 
@@ -178,7 +178,7 @@ def search(
     rank: str | EBIC | BIC | None = None,
     top: int = 50,
     variants: int = 3,
-    engine: str | NaiveEngine = "naive",
+    engine: str | NumpyEngine = "numpy",
     seed: int = 0,
     allow_large: bool = False,
     maxlags: int | None = None,
@@ -207,14 +207,15 @@ def search(
     rank : str or score step, optional
         ``"ebic"``, ``"bic"``, ``ds.ebic(gamma=...)`` or ``ds.bic()``: the score
         step of the ranking. By default the engine's own, EBIC with gamma 0.5 for
-        ``engine="naive"``; refused with an engine given its own score step.
+        ``engine="numpy"``; refused with an engine given its own score step.
     top : int, default 50
         The families kept, whose best members are refitted as the finalists.
     variants : int, default 3
         The members kept of each family.
-    engine : str or NaiveEngine, default "naive"
-        ``"naive"``, ``"compiled"`` (0.3's, refused in 0.1) or ``ds.engine.naive(...)``
-        with steps of your own (design §6.3).
+    engine : str or NumpyEngine, default "numpy"
+        How the method is computed (D46): ``"numpy"``, the NumPy engine;
+        ``"compiled"`` (0.3's, refused in 0.1); or the NumPy engine with steps of your
+        own, ``ds.engine.numpy(...)`` (design §6.3).
     seed : int, default 0
         Seeds ``ctx.rng``, the only randomness a step may use.
     allow_large : bool, default False
@@ -477,7 +478,7 @@ class SearchResult(Sequence[Finalist]):
     ----------
     id, fingerprint, inputs, moments, ranking, finalists, refit_errors, complete, replayable, run
         As the attributes.
-    engine : ds.engine.NaiveEngine
+    engine : ds.engine.NumpyEngine
         The engine that ran, with its score step.
     rules : tuple of Rule
         The rules as given.
@@ -498,7 +499,7 @@ class SearchResult(Sequence[Finalist]):
         fingerprint: str,
         inputs: dict[str, Any],
         moments: Moments,
-        engine: NaiveEngine,
+        engine: NumpyEngine,
         rules: tuple[Any, ...],
         ruleset: Any,
         sizes: tuple[int, ...],

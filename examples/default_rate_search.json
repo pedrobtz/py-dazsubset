@@ -695,7 +695,7 @@
         "llf": 185.2892743791258,
         "r2": 0.7725194075202884,
         "r2_adj": 0.7643219086921906,
-        "scale": 0.002507523319366466,
+        "scale": 0.0025075233193664658,
         "score": -335.65434728168844
       },
       "provenance": {
@@ -1441,11 +1441,11 @@
     "full_results": "default_rate_search.json.results.jsonl",
     "run": {
       "batch": 500000,
-      "engine": "naive",
+      "engine": "numpy",
       "evaluated": 74350,
       "platform": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
-      "seconds": 0.12044047500239685,
-      "started": "2026-12-18T12:29:05+00:00",
+      "seconds": 0.1285060230002273,
+      "started": "2026-12-18T12:31:02+00:00",
       "threads": 1,
       "versions": {
         "dazmodel": "0.1.0",

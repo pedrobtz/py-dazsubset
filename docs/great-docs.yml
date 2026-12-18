@@ -64,15 +64,15 @@ reference:
       - BatchFit
       - finalists
   - title: "Engines"
-    desc: "The naive engine, put together from replaceable steps, and the ranked list it returns with its attrition and reference rows."
+    desc: "The NumPy engine, `ds.engine.numpy()`, put together from replaceable steps, and the ranked list it returns with its attrition and reference rows."
     contents:
-      - engine.naive
-      - engine.NaiveEngine
+      - engine.numpy
+      - engine.NumpyEngine
       - engine.Ranking
       - engine.Attrition
       - engine.Reference
   - title: "Steps"
-    desc: "The five steps of the naive engine (enumerate, filter, fit, score, keep), the package's own, and what they pass each other."
+    desc: "The five steps of the NumPy engine (enumerate, filter, fit, score, keep), the package's own, and what they pass each other."
     contents:
       - steps.Enumerate
       - steps.Filter

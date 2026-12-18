@@ -75,7 +75,7 @@ def test_attrition_counts_equal_brute_force_counts(seed, n, p, f, collinear, sig
     data = [r.to_dict() for r in rules]
     label = f"custom:{__name__}:lagged"
     customs = [(label, lagged_plain)] if use[1] else []
-    ranking = ds.engine.naive(keep_step=ds.steps.TopN())(mom, k=(1, 3), rules=rules, top=top)
+    ranking = ds.engine.numpy(keep_step=ds.steps.TopN())(mom, k=(1, 3), rules=rules, top=top)
 
     expected_labels = (
         (["max_abs_corr"] if use[0] else [])
@@ -125,7 +125,7 @@ def test_attrition_follows_the_rules_in_their_order_on_terms_of_one_series(seed,
         ds.max_abs_corr(corr),
     ]
     data = [r.to_dict() for r in rules]
-    ranking = ds.engine.naive()(mom, k=(1, 2), rules=rules, top=5)
+    ranking = ds.engine.numpy()(mom, k=(1, 2), rules=rules, top=5)
     customs = [(LABEL, one_lagged_term_plain)]
     for k in (1, 2):
         admitted = rulebrute.models(space, data, k)
@@ -196,7 +196,7 @@ def test_admitted_equals_rejected_plus_scored_for_every_size(seed, sample, nan):
         steps["fit_step"] = NaNFit()
     steps["keep_step"] = ds.steps.TopN()  # the best 3 of each size
     # Sample has no count(ctx), so it needs allow_large (#52).
-    ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3, allow_large=sample)
+    ranking = ds.engine.numpy(**steps)(mom, k=(1, 2), rules=rules, top=3, allow_large=sample)
     for k in (1, 2):
         got = ranking.attrition[k]
         assert list(got.rejected) == ["max_abs_corr", LABEL, "max_vif", "signs", "filter"]
@@ -225,7 +225,7 @@ def test_admitted_equals_rejected_plus_scored_for_every_size(seed, sample, nan):
 
 def test_the_attrition_is_json_data_per_size():
     mom = frame_space(3)
-    ranking = ds.engine.naive()(mom, k=(1, 2), rules=[ds.max_vif(5)], top=2)
+    ranking = ds.engine.numpy()(mom, k=(1, 2), rules=[ds.max_vif(5)], top=2)
     counts = {str(k): a.to_dict() for k, a in ranking.attrition.items()}
     assert json.loads(json.dumps(counts)) == counts
     assert set(counts["2"]) == {"admitted", "rejected", "collinear", "scored", "kept"}
@@ -251,7 +251,7 @@ def test_the_rules_that_read_the_fit_count_the_collinear_before_the_filter():
     assert collinear and all(sum(m) % 2 for m in collinear)
     fine = [m for m in admitted if m not in collinear]
     big = max(max(rulebrute.vifs(space, m)) for m in fine) * 2
-    engine = ds.engine.naive(filter_step=odd_sum)
+    engine = ds.engine.numpy(filter_step=odd_sum)
     first = engine(mom, k=3, rules=[ds.max_vif(big)], top=1).attrition[3]
     assert first.collinear == len(collinear)
     assert first.rejected["filter"] == sum(sum(m) % 2 for m in fine)

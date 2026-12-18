@@ -1,4 +1,4 @@
-"""The five replaceable steps of the naive engine, and what they pass each other (design §6.3).
+"""The five replaceable steps of the NumPy engine, and what they pass each other (design §6.3).
 
 Each batch of subsets goes through `enumerate`, `filter`, `fit`, `score` and `keep`.
 A step is any callable with its step's signature; a plain function is the short form,

@@ -395,7 +395,7 @@ class Sign(Rule):
 class Custom(Rule):
     """A rule as a function: ``fn(batch, ctx)`` returns a boolean mask, True to keep.
 
-    It runs in the naive engine only (design §6.3), and the search it is in is not
+    It runs in the NumPy engine only (design §6.3), and the search it is in is not
     replayable from the file alone: the record holds the function's
     ``module:qualname`` and the SHA-256 of its source.
 
@@ -595,7 +595,7 @@ def custom(fn: Callable[[Batch, Context], np.ndarray]) -> Custom:
     fn
         A function of a `ds.steps.Batch` and its `ds.steps.Context` returning one
         boolean per row of ``batch.idx``, True to keep it. The search it is in runs
-        in the naive engine only and is not replayable from the file alone.
+        in the NumPy engine only and is not replayable from the file alone.
 
     Raises
     ------
