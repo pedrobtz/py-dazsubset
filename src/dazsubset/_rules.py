@@ -293,7 +293,9 @@ class MaxVIF(Rule):
     """No term of a model whose variance inflation factor exceeds `value` (design §5.3).
 
     A term's VIF is ``1 / (1 - R²)`` of it on the constant, the fixed terms and the
-    model's other terms, ``n (G_SS⁻¹)_jj``; a VIF equal to `value` passes.
+    model's other terms, ``n (G_SS⁻¹)_jj``; a VIF equal to `value` passes. The VIF of
+    a model's only term, with no fixed terms, is exactly 1 (D43), so ``max_vif(1)``
+    admits every one-term model the pivot test does.
 
     Parameters
     ----------
@@ -847,6 +849,10 @@ class RuleSet:
             keep = std.ok.copy()
             if self._max_vif is not None:
                 vif = mom.n * np.diagonal(std.ginv, axis1=1, axis2=2)
+                if rows.shape[1] == 1 and mom.f == 0:
+                    # One term on the constant alone: 1 exactly, which n / G_jj gives
+                    # only to rounding (#55, D43).
+                    vif = np.ones_like(vif)
                 bad = keep & ~(vif <= self._max_vif).all(axis=1)
                 codes[live[bad]] = self.labels.index("max_vif") + 1
                 keep &= ~bad

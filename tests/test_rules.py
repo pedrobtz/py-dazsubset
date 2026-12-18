@@ -328,6 +328,27 @@ def test_a_vif_equal_to_the_limit_passes():
     assert search(orthogonal(tilt=0.01), [ds.max_abs_corr(0)], k=2).idx == ()
 
 
+@pytest.mark.parametrize("seed", range(12))
+def test_issue_55_one_term_without_fixed_terms_has_a_vif_of_exactly_1(seed):
+    # Its VIF is 1/(1 - R^2) on the constant alone, exactly 1; n (G_SS^-1)_jj gave
+    # 1 + 4e-16 or 1 - 3e-16, so max_vif(1) rejected some one-term models (D43).
+    X, y, F = brute.generate(seed, n=30, p=6)
+    mom = ds.moments(space_of(0), frame_of(X, y, F))
+    got = search(mom, [ds.max_vif(1)], k=1).attrition[1]
+    assert (got.rejected["max_vif"], got.scored) == (0, 6)
+
+
+def test_issue_55_a_fixed_or_a_required_term_gives_one_term_a_vif_above_1():
+    # Not exactly 1 then: the VIF is of the term on the fixed terms, or on the others.
+    X, y, F = brute.generate(3, n=30, p=6, f=1)
+    mom = ds.moments(space_of(1), frame_of(X, y, F))
+    assert search(mom, [ds.max_vif(1)], k=1).attrition[1].scored == 0
+    X, y, F = brute.generate(3, n=30, p=6)
+    mom = ds.moments(space_of(0), frame_of(X, y, F))
+    got = search(mom, [ds.max_vif(1), ds.require("x0[t]")], k=1).attrition[1]
+    assert (got.rejected["max_vif"], got.scored) == (5, 0)
+
+
 def test_a_term_the_fixed_terms_explain_has_no_correlation_and_is_collinear():
     # x2 is the fixed term f0 rescaled: nothing of it is left once f0 is partialled out,
     # so its correlations are not read, and the pivot test refuses it (design §5.3).
