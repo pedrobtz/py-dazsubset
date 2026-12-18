@@ -50,8 +50,8 @@ build-backend = "hatchling.build"
 exclude = [".agents", ".github", "CLAUDE.md", "uv.lock", ".python-version", "docs"]
 
 [tool.uv.sources]
-# py-dazmodel main on 2026-12-17 (its 0.1.0, not yet on PyPI).
-dazmodel = { git = "https://github.com/pedrobtz/py-dazmodel", rev = "81661261b97d172c804b6d568e486173f47e8a7b" }
+# py-dazmodel main on 2026-12-18 (its 0.1.0, not yet on PyPI).
+dazmodel = { git = "https://github.com/pedrobtz/py-dazmodel", rev = "909d3e36ea5e5c2b8e95fd91133b08972fd4cc3a" }
 
 [dependency-groups]
 # The oracles of later stages (jsonschema for the file, design §10.2) are dev
