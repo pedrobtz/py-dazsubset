@@ -1,5 +1,6 @@
 # dazsubset
 
+[![PyPI](https://img.shields.io/pypi/v/dazsubset)](https://pypi.org/project/dazsubset/)
 [![CI](https://github.com/pedrobtz/py-dazsubset/actions/workflows/ci.yml/badge.svg)](https://github.com/pedrobtz/py-dazsubset/actions/workflows/ci.yml)
 [![Docs](https://github.com/pedrobtz/py-dazsubset/actions/workflows/docs.yml/badge.svg)](https://pedrobtz.github.io/py-dazsubset/)
 
@@ -30,12 +31,18 @@ cross-sections, GLMs, panel models, interactions or lagged targets.
 
 ## Installation
 
-Neither `dazsubset` nor `dazmodel` is on PyPI yet; both install from
-GitHub, with Python 3.12 or later:
+From PyPI, with Python 3.12 or later:
 
 ```sh
-pip install "dazmodel @ git+https://github.com/pedrobtz/py-dazmodel" \
-    "dazsubset @ git+https://github.com/pedrobtz/py-dazsubset"
+pip install dazsubset
+```
+
+It brings NumPy, pandas, statsmodels and `dazmodel`. With pyarrow
+installed too, the sidecar of a saved search is Parquet rather than
+JSON Lines. The development version installs from GitHub:
+
+```sh
+pip install "dazsubset @ git+https://github.com/pedrobtz/py-dazsubset"
 ```
 
 ## A first look
