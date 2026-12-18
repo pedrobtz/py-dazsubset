@@ -60,7 +60,7 @@ checks something the stage introduces and later stages build on.
 | 8 | [Examples and documentation site](#stage-8--examples-and-documentation-site) | quick | [#13](https://github.com/pedrobtz/py-dazsubset/issues/13) | [#33](https://github.com/pedrobtz/py-dazsubset/pull/33) | 2026-12-17 |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#14](https://github.com/pedrobtz/py-dazsubset/issues/14) | [#36](https://github.com/pedrobtz/py-dazsubset/pull/36) | 2026-12-17 |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#15](https://github.com/pedrobtz/py-dazsubset/issues/15) | [#38](https://github.com/pedrobtz/py-dazsubset/pull/38) | 2026-12-17 |
-| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#16](https://github.com/pedrobtz/py-dazsubset/issues/16) | | |
+| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#16](https://github.com/pedrobtz/py-dazsubset/issues/16) | [#72](https://github.com/pedrobtz/py-dazsubset/pull/72) | |
 | 12 | [Review](#stage-12--review) | full | [#17](https://github.com/pedrobtz/py-dazsubset/issues/17) | | |
 
 The two `full` feature stages:
