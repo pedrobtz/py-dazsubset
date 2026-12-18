@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+- Fixes from the review of 7bcf7aa (#17):
+  - `save` writes the sidecar as `<file name>.results.<format>`
+    (`x.json.results.jsonl`), so `x.json` and `x.dazmodel` keep their
+    own results (#40), and writes the file and the sidecar to temporary
+    files, then moves both into place: a save that fails leaves the
+    earlier pair as it was, and a directory is refused before anything
+    is written (#39, D39). The example's sidecar is renamed accordingly.
+  - A column constant up to rounding (a standard deviation of at most
+    2^16 eps, about 1.5e-11, of its largest absolute value) is treated as
+    constant: a candidate is refused in every subset, a fixed term is
+    refused by name (#41, D37); a target constant on the sample is
+    refused by `bind` with `CandidatesError` (#43).
+  - A family leader whose raw-column refit fails no longer loses the
+    search: `dm.from_statsmodels`' parity failure is a `RefitError`
+    naming the terms, and `ds.search` returns the result with the
+    failure in `res.refit_errors`, a `RuntimeWarning`, the row marked
+    `"refit failed"` in `table`, `by_size` and `explain`, and
+    `set.search.refit_failed` in the file (#42, D40).
+  - Two terms of one name (a series literally named `diff(x, lag=1)`
+    beside `x` through `diff(lag=1)`) are refused by `bind` (#44).
+  - The fingerprint accepts an infinity the sample does not read,
+    written as `"inf"` or `"-inf"`; finite frames keep their
+    fingerprint (#45).
+  - `Context.sign` is the signs in force, `ds.sign` overrides applied
+    and excluded terms 0, as `ctx.rules.sign` (#46).
+  - A custom step or rule bound to values (a `functools.partial`, a
+    closure, defaults) records their SHA-256 as `state`, so different
+    ones get different search ids; a bound value that is not JSON data
+    is refused before the search (#47, D38).
+
 - Documentation (roadmap Stage 8): a site at
   <https://pedrobtz.github.io/py-dazsubset/>, built with great-docs from
   the README, an executed Get started page and an API reference in which
