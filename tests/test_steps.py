@@ -652,3 +652,56 @@ def test_steps_and_engines_describe_themselves(mom):
     assert repr(ranking) == "<Ranking of 4 subsets, sizes [1, 2]>"
     with pytest.raises(TypeError):
         engine.steps["fit"] = None
+
+
+# --- the engine's checks of a step's rows (#51) ------------------------------------------
+
+
+def test_issue_51_a_row_repeating_a_required_term_is_the_enumerate_steps_error(mom):
+    # k = 1 and one required term: a step yielding the required term itself gives the
+    # row [r, r], two terms wide, which is the step's bug, not a collinear subset.
+    required = [t.name for t in mom.terms].index("x3[t]")
+
+    def again(ctx):
+        return iter([np.array([[required]])])
+
+    engine = ds.engine.naive(enumerate_step=again)
+    with pytest.raises(
+        ValueError, match=r"enumerate step .*again gave a subset holding a term twice"
+    ):
+        engine(mom, k=1, rules=[ds.require("x3[t]")], allow_large=True)
+
+
+@pytest.mark.parametrize("position", [-1, 8])
+def test_issue_51_a_position_out_of_range_is_named_at_p(mom, position):
+    # p = 8: positions 0 to 7 are the candidates'; -1 and p itself are not.
+    assert mom.p == 8
+
+    def outside(ctx):
+        return iter([np.array([[0, position]])])
+
+    with pytest.raises(
+        ValueError,
+        match=rf"enumerate step .*outside gave position {position}, not a candidate's, 0 to 7",
+    ):
+        ds.engine.naive(enumerate_step=outside)(mom, k=2, allow_large=True)
+
+
+class KeptOutside(KeepEverything):
+    def kept(self):
+        return [np.array([[0, 8]])]
+
+
+class KeptTwice(KeepEverything):
+    def kept(self):
+        return [np.array([[1, 1]])]
+
+
+@pytest.mark.parametrize(
+    ("keep", "match"),
+    [(KeptOutside(), "gave position 8"), (KeptTwice(), "gave a subset holding a term twice")],
+)
+def test_issue_51_the_rescorings_checks_name_the_keep_step(mom, keep, match):
+    # A kept row out of range or holding a term twice is the keep step's bug.
+    with pytest.raises(ValueError, match=rf"the keep step .*{type(keep).__name__} {match}"):
+        ds.engine.naive(keep_step=keep)(mom, k=2)

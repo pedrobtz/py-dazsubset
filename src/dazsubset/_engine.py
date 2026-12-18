@@ -668,42 +668,42 @@ def _batches(step: Any, ctx: Context) -> Iterator[np.ndarray]:
             )
     required = ctx.rules.required
     for idx in rows:
-        arr = _check_idx(step, idx, ctx, ctx.k)
+        arr = _check_idx("enumerate", step, idx, ctx, ctx.k)
         if required:
             # The required terms are in every model, and not in k (design §8.1).
             full = np.empty((len(arr), ctx.k + len(required)), dtype=np.intp)
             full[:, : ctx.k] = arr
             full[:, ctx.k :] = required
-            arr = _check_idx(step, full, ctx, ctx.k + len(required), required=True)
+            arr = _check_idx("enumerate", step, full, ctx, ctx.k + len(required), required=True)
         yield arr
 
 
 def _check_idx(
-    step: Any, idx: Any, ctx: Context, width: int, *, required: bool = False
+    kind: str, step: Any, idx: Any, ctx: Context, width: int, *, required: bool = False
 ) -> np.ndarray:
+    """The rows a step gave, checked and sorted: `kind` names the step in the errors.
+
+    Each row is `width` wide, required terms included, in range 0 to p - 1 and holds
+    no term twice; the enumerate step's rows, and the keep step's kept ones (#51).
+    """
     arr = np.asarray(idx)
-    name = describe(step)
+    name = f"the {kind} step {describe(step)}"
     if arr.ndim != 2 or arr.shape[1] != width:
-        raise ValueError(
-            f"the enumerate step {name} gave an array of shape {arr.shape}, not (B, {width})"
-        )
+        raise ValueError(f"{name} gave an array of shape {arr.shape}, not (B, {width})")
     if arr.size and (arr.dtype == bool or not np.issubdtype(arr.dtype, np.integer)):
-        raise TypeError(f"the enumerate step {name} gave {arr.dtype} values, not integer positions")
+        raise TypeError(f"{name} gave {arr.dtype} values, not integer positions")
     arr = np.sort(arr.astype(np.intp, copy=False), axis=1)
     if arr.size:
         bad = arr[(arr[:, 0] < 0) | (arr[:, -1] >= ctx.p)]
         if bad.size:
             j = int(bad[0][0] if bad[0][0] < 0 else bad[0][-1])
-            raise ValueError(
-                f"the enumerate step {name} gave position {j}, not a candidate's, 0 to {ctx.p - 1}"
-            )
-        if ctx.k > 1:
+            raise ValueError(f"{name} gave position {j}, not a candidate's, 0 to {ctx.p - 1}")
+        if width > 1:  # the row's width, required terms included (#51)
             rows = np.flatnonzero((arr[:, 1:] == arr[:, :-1]).any(axis=1))
             if rows.size:
                 also = " (with the required terms, which the engine adds)" if required else ""
                 raise ValueError(
-                    f"the enumerate step {name} gave a subset holding a term twice{also}: "
-                    f"{arr[rows[0]].tolist()}"
+                    f"{name} gave a subset holding a term twice{also}: {arr[rows[0]].tolist()}"
                 )
     return readonly(arr)
 
@@ -885,7 +885,7 @@ def rescore(
         width = ctx.k + len(ctx.rules.required)
         if width not in by_size:
             continue
-        rows = _check_idx(steps["enumerate"], np.concatenate(by_size[width]), ctx, width)
+        rows = _check_idx("keep", steps["keep"], np.concatenate(by_size[width]), ctx, width)
         rows = readonly(np.unique(rows, axis=0))
         batch = _fitted(steps, Batch(idx=rows, k=width), ctx)
         idx_all += [tuple(int(j) for j in r) for r in batch.idx]
