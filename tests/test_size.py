@@ -312,3 +312,15 @@ def test_issue_52_search_refuses_a_size_above_the_terms_before_refitting():
     df = frame(1, ["y", "s0", "s1", "s2", "s3"], n=20)
     with pytest.raises(ValueError, match=r"admit no subset of size 7"):
         ds.search(space_of_groups([2, 2, 1, 1]), df, 7)
+
+
+def test_issue_58_combinations_yields_nothing_when_no_term_is_searchable():
+    # The engine refuses such a search before the first batch (#52); a custom step
+    # that calls Combinations directly on its context still gets no rows.
+    from dazsubset import _rules
+
+    mom = six_terms()
+    rules = _rules.ruleset([ds.exclude(s) for s in ("s0", "s1", "s2", "s3")], mom, (1,))
+    (ctx,) = _engine.make_contexts(mom, (1,), rules, top=1, variants=1, seed=0, batch=10)
+    assert list(ds.steps.Combinations()(ctx)) == []
+    assert ds.steps.Combinations().count(ctx) == 0

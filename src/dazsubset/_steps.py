@@ -688,9 +688,7 @@ def _family_keys(base: np.ndarray, idx: np.ndarray) -> np.ndarray:
         bits = np.left_shift(np.uint64(1), base[idx].astype(np.uint64))
         return np.bitwise_or.reduce(bits, axis=1, initial=np.uint64(0)).reshape(-1, 1)
     keys = np.zeros((len(idx), words), dtype=np.uint64)
-    if not len(idx):
-        return keys
-    b = base[idx]
+    b = base[idx]  # no row: an empty (0, k), and the loop sets nothing (#58)
     rows = np.arange(len(idx))
     for j in range(idx.shape[1]):
         keys[rows, b[:, j] // 64] |= np.left_shift(np.uint64(1), (b[:, j] % 64).astype(np.uint64))

@@ -283,3 +283,14 @@ def test_two_family_keys_are_equal_exactly_when_their_sets_of_series_are(m):
     for i in range(len(idx)):
         same = (keys == keys[i]).all(axis=1)
         assert same.tolist() == [s == sets[i] for s in sets]
+
+
+@pytest.mark.parametrize("m", [1, 64, 65, 129])
+def test_issue_58_no_row_gives_no_family_key(m):
+    # An empty batch has keys of shape (0, words), one word per 64 series, as a
+    # non-empty one does; the multi-word case had a branch of its own.
+    from dazsubset._steps import _family_keys
+
+    base = np.repeat(np.arange(m), 2)
+    keys = _family_keys(base, np.empty((0, 3), dtype=np.intp))
+    assert keys.shape == (0, max(1, (m + 63) // 64)) and keys.dtype == np.uint64

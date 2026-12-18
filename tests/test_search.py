@@ -631,3 +631,14 @@ def test_the_hac_lags_are_the_callers_or_the_newey_west_rule():
     assert default.inputs["maxlags"] == default[0].maxlags == _search._maxlags(None, 36)
     _, _, given = run(14, 1, top=1, maxlags=0)
     assert given.inputs["maxlags"] == given[0].maxlags == 0
+
+
+def test_issue_58_a_wrong_allow_large_is_refused_before_the_frame_is_bound():
+    # search checks its own arguments before bind, so a frame it cannot bind does not
+    # hide them; the engine's check alone would come after the bind.
+    space = declaration()
+    df = data(1).drop(columns="a")  # a series of the declaration is missing
+    with pytest.raises(ds.CandidatesError):
+        ds.search(space, df, 1)
+    with pytest.raises(TypeError, match="allow_large is True or False"):
+        ds.search(space, df, 1, allow_large=1)

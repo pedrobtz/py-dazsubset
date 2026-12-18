@@ -322,7 +322,8 @@ def test_issue_48_max_vif_names_the_term_of_the_largest_vif_and_its_value():
     assert e.reason == f"{name} has a VIF of {vif[worst]:.6g}, above max_vif(5)"
 
 
-def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot():
+@pytest.mark.parametrize("rules", [[], [ds.max_vif(1e6)]])
+def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot(rules):
     # In [x0, x2, x3] with x2 = x0 + b z, z orthogonal to the constant and x0, and
     # 1 - R² of x2 on them 5e-9: the pivot test refuses x2, the middle term (the
     # last, [-1], would name x3, whose pivot follows a refused one). Oracle: 1 - R² of
@@ -338,7 +339,9 @@ def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot():
         return X[:, 0] + X[:, 0].std() * math.sqrt(target / (1 - target)) * z
 
     df = _four_columns(49, x2).drop(columns="x1")
-    res = ds.search(space_of(0), df, (1, 3), top=1)
+    # With a rule that reads the fit, the rules' verdict finds it collinear; without,
+    # the fit does (#58: both paths of judge).
+    res = ds.search(space_of(0), df, (1, 3), rules=rules, top=1)
     names = [t.name for t in res.moments.terms]
     assert names == ["x0[t]", "x2[t]", "x3[t]"]
     X = res.moments.bound.X.to_numpy()
@@ -601,3 +604,18 @@ def test_issue_49_explain_at_k_coefficients_against_n_rows(extra):
     else:
         assert math.isnan(e.aic) and math.isnan(e.bic)
         assert math.isnan(e.rss) == (extra > 0)
+
+
+def test_issue_58_judge_refuses_a_subset_the_structural_rules_do_not_admit():
+    # explain checks the structural rules first; judge is handed only what they admit,
+    # and says so when it is not.
+    from dazsubset import _engine
+
+    _, _, res = run(41, (1, 2), rules=[ds.one_per_base()], top=1)
+    ctx = _engine.make_contexts(
+        res.moments, (2,), res._ruleset, top=1, variants=3, seed=0, batch=10
+    )[0]
+    names = [t.name for t in res.moments.terms]
+    row = sorted(names.index(t) for t in ("a[t]", "a[t-1]"))  # two terms of a
+    with pytest.raises(ValueError, match="judge takes a subset the structural rules admit"):
+        _engine.judge(res._engine.steps, row, ctx)

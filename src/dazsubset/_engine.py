@@ -916,7 +916,8 @@ def rescore(
     The one routine every engine's output goes through: the kept subsets of each
     size, distinct and in lexicographic order, are fitted and scored again by the
     engine's own fit and score steps, then ranked by `order`. A kept row holds the
-    required terms; its size is the searched terms' (design §8.1).
+    required terms; its size is the searched terms' (design §8.1). `contexts` holds
+    one per size, so one at least.
     """
     by_size: dict[int, list[np.ndarray]] = {}
     for idx in steps["keep"].kept():
@@ -947,16 +948,12 @@ def rescore(
     rss = np.concatenate(rss_all) if rss_all else np.empty(0)
     width = np.array([len(i) for i in idx_all], dtype=np.intp)
     ranked = order(score, k_all, idx_all)
-    names = contexts[0].names if contexts else ()
-    scale = float(contexts[0].moments.scale[-1]) ** 2 if contexts else 1.0
-    rss = rss[ranked] * scale
-    if contexts:
-        n, f = contexts[0].n, contexts[0].moments.f
-        K = width[ranked] + 1 + f
-        with np.errstate(divide="ignore", invalid="ignore"):
-            aic, bic = _criteria.aic(rss, n, K), _criteria.bic(rss, n, K)
-    else:
-        aic = bic = np.empty(0)
+    first = contexts[0]  # a search has one size at least (#58)
+    names = first.names
+    rss = rss[ranked] * float(first.moments.scale[-1]) ** 2
+    K = width[ranked] + 1 + first.moments.f
+    with np.errstate(divide="ignore", invalid="ignore"):
+        aic, bic = _criteria.aic(rss, first.n, K), _criteria.bic(rss, first.n, K)
     return Ranking(
         idx=tuple(idx_all[i] for i in ranked),
         terms=tuple(tuple(names[j] for j in idx_all[i]) for i in ranked),

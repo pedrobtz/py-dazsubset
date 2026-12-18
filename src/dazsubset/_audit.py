@@ -62,10 +62,11 @@ def number(x: Any) -> float | None:
     return out if math.isfinite(out) else None
 
 
-def count(x: int | None) -> int | float | None:
-    """An exact count for JSON: an integer below 2^53, a float from there (design §10.3)."""
-    if x is None:
-        return None
+def count(x: int) -> int | float:
+    """An exact count for JSON: an integer below 2^53, a float from there (design §10.3).
+
+    τ_k is the one count it is given, always known (#58).
+    """
     return int(x) if abs(int(x)) < _EXACT else float(x)
 
 
