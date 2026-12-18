@@ -20,17 +20,20 @@ Oracles:
 
 from __future__ import annotations
 
+import json
 import math
 from fractions import Fraction
 
 import brute
 import dazmodel as dm
+import jsonschema
 import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
 from frames import frame, hand, trend
 from spaces import frame_of, space_of
+from test_file import schema
 from test_search import data, declaration
 
 import dazsubset as ds
@@ -713,3 +716,83 @@ def test_a_collinear_subset_has_no_refit():
     assert ranking.idx == ((0, 1, 2),)
     with pytest.raises(ValueError, match="collinear"):
         ds.finalists(mom, df, ranking)
+
+
+# --- a finalist whose raw-column refit fails (#42) ---------------------------------------
+
+
+def _offset(offset: float):
+    """brute.generate's seed 3 with x1 standardised and moved `offset` from zero."""
+    X, y, F = brute.generate(3, n=40, p=5)
+    df = frame_of(X, y, F)
+    df["x1"] = (df["x1"] - df["x1"].mean()) / df["x1"].std() + offset
+    return df
+
+
+@pytest.mark.filterwarnings("ignore:The design matrix is rank-deficient")
+@pytest.mark.parametrize(("offset", "kind"), [(1e5, None), (1e6, "parity"), (1e8, "rss")])
+def test_issue_42_a_finalist_whose_raw_refit_fails_is_marked_and_the_ranking_kept(
+    tmp_path, offset, kind
+):
+    # x1 far from zero relative to its spread is well conditioned once standardised,
+    # so the moments score it right, but not raw: from 1e6 the export's parity check
+    # cannot rebuild the fitted values to 1e-10 (a dazmodel.ValidationError), from 1e8
+    # statsmodels' pinv loses the column (its RSS is 15 times the moments'). Either
+    # lost the whole SearchResult. Each such leader is now a RefitError on the result,
+    # its family without a finalist, and the rest are refitted and written. Oracle:
+    # the moments' RSS, which the same search at offset 0 gives (the offset moves only
+    # the constant), and statsmodels fitted on the columns as they are.
+    space = space_of(0)
+    base = ds.search(space, _offset(0.0), k=(1, 3))
+    if kind is None:
+        res = ds.search(space, _offset(offset), k=(1, 3))
+        assert res.refit_errors == () and len(res) == len(base)
+        return
+    with pytest.warns(RuntimeWarning, match=r"refits? of \d+ of the \d+ family leaders failed"):
+        res = ds.search(space, _offset(offset), k=(1, 3))
+    # The offset rounds x1 to about offset * eps of its spread: the moments' own error.
+    eps = np.finfo(np.float64).eps
+    np.testing.assert_allclose(res.ranking.rss, base.ranking.rss, rtol=100 * offset * eps)
+    assert res.ranking.idx == base.ranking.idx
+    failed = {e.terms for e in res.refit_errors}
+    assert failed and all("x1[t]" in terms for terms in failed)
+    for err in res.refit_errors:
+        assert isinstance(err, ds.RefitError)
+        i = res.ranking.terms.index(err.terms)
+        assert err.stage1 == pytest.approx(res.ranking.rss[i], rel=1e-12)
+        assert ("parity check" in str(err)) == (kind == "parity")
+        assert ("is not the model the search scored" in str(err)) == (kind == "rss")
+        assert "rescale" in str(err)
+        why = res.explain(list(err.terms))
+        assert why.status == "refit failed" and why.rank is None and why.family is not None
+    leaders = {tuple(res.ranking.terms[i]) for i in range(len(res.ranking))} & {
+        f.terms for f in base
+    }
+    assert {f.terms for f in res} == leaders - failed
+    assert [f.rank for f in res] == list(range(1, len(res) + 1))
+    table = res.table()
+    marked = table[table["kind"] == "refit failed"]
+    assert set(marked["terms"]) == failed and marked["rank"].isna().all()
+    res.save(tmp_path / "s.json")
+    ms = dm.load(tmp_path / "s.json")
+    jsonschema.Draft202012Validator(schema()).validate(
+        json.loads((tmp_path / "s.json").read_text(encoding="utf-8"))
+    )
+    assert len(ms) == min(5, len(res))
+    written = [list(t) for t in ms.set["search"]["refit_failed"]]
+    assert written == [list(e.terms) for e in res.refit_errors]
+    assert [res.ranking.terms.index(e.terms) for e in res.refit_errors] == sorted(
+        res.ranking.terms.index(e.terms) for e in res.refit_errors
+    )
+    with pytest.raises(ds.RefitError):  # ds.finalists still raises the first
+        ds.finalists(res.moments, _offset(offset), res.ranking.leaders())
+
+
+def test_issue_42_the_export_s_parity_failure_is_a_refit_error_naming_the_terms():
+    df = _offset(1e6)
+    mom = ds.moments(space_of(0), df)
+    ranking = ds.engine.naive()(mom, (1, 3))
+    with pytest.raises(ds.RefitError, match="parity check") as err:
+        ds.finalists(mom, df, ranking.leaders())
+    assert "x1[t]" in err.value.terms
+    assert isinstance(err.value.__cause__, dm.ValidationError)

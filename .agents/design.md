@@ -1278,7 +1278,10 @@ Settled 2026-12-17 (Stage 6), where this section left the API open:
   fault of the package, not of the data) with `refit`, `stage1` and
   `terms`. A subset the moments refuse as collinear (§5.3), or with no
   residual degree of freedom (K ≥ n), is a `ValueError`: neither has a
-  refit.
+  refit. Amended 2026-12-18 (#42, D40): the export's parity failure on
+  the fitted values is a `ds.RefitError` too, and `ds.search` keeps the
+  ranking, recording a failed leader in `res.refit_errors` rather than
+  raising.
 - **The export** is `dm.from_statsmodels(res, name=, data=df,
   target={"series", "chain"}, terms=)`, `terms` mapping `const` to
   `{"type": "const"}` and each term's name to `Term.to_dazmodel()`.
@@ -2022,6 +2025,27 @@ Each decision has its date and, where it came from the review of
   reader sees the earlier file or the new one, whole; the two moves are
   not one, and a crash between them leaves the new sidecar beside the
   earlier file, which its hash then shows.
+- **D40 (2026-12-18, #42), a family leader whose refit fails:**
+  `dm.from_statsmodels`' parity check failing on the fitted values alone
+  (the columns rebuilt from the frame) is a `ds.RefitError` with the
+  terms, as a failed RSS check is; `ds.finalists` raises the first, but
+  `ds.search` goes on: such a leader is not a finalist, its error is in
+  `res.refit_errors` (rank order), with a `RuntimeWarning` naming the
+  terms; the finalists are ranked 1, 2, ... among the rest; `table` and
+  `by_size` show it as `"refit failed"`, `explain` gives that status
+  with the error, and `set.search.refit_failed` lists the terms, written
+  only when there are any, so no other file changes. A failed RSS check
+  whose raw design has a condition number above `RSS_TOL / ε` (about
+  4.5e7) says to centre or rescale the series instead of "please report
+  it" (§10.1, amending D31 and D33). The refit fits the raw columns (D31,
+  D36): a column far from zero for its spread (`z + 1e6` on
+  `brute.generate`'s seed 3) is well conditioned standardised, so the
+  moments score it right, but not raw, and from 1e6 the parity check,
+  from 1e8 statsmodels' pinv, failed after the whole search and lost
+  the result. A check before the search cannot know which fitted
+  coefficients the parity check will meet, and a family without a
+  finalist is the honest answer; the next member is not promoted, since
+  it was not the family's best.
 
 ## 16. Roadmap
 

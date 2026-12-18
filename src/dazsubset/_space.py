@@ -489,8 +489,6 @@ def bind(c: Candidates, df: pd.DataFrame) -> BoundCandidates:
 def constant(columns: np.ndarray) -> np.ndarray:
     """Which columns of an (n, m) array are constant up to rounding (`CONSTANT`, #41)."""
     columns = np.asarray(columns, dtype=np.float64)
-    if columns.shape[0] == 0:
-        return np.ones(columns.shape[1], dtype=bool)
     spread = columns.std(axis=0)
     size = np.max(np.abs(columns), axis=0)
     return (spread <= CONSTANT * size) | (np.ptp(columns, axis=0) == 0.0)
