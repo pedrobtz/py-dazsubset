@@ -269,6 +269,9 @@ class Enumerate(Step):
     def count(self, ctx: Context) -> int | None:
         """How many subsets of size ``ctx.k`` it yields, without yielding them; None if unknown.
 
+        The engine refuses a size it cannot count unless ``allow_large=True``, as it
+        refuses one above its limit (design §6.4, D42).
+
         Parameters
         ----------
         ctx : Context

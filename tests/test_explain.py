@@ -141,7 +141,15 @@ def brute_verdicts(mom, given_rules, top, variants):
 )
 def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, variants):
     space, df = declaration(holdout=0), data(seed, n=36)
-    res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
+    try:
+        res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        whole = rulebrute.Space.of(ds.moments(space, df))
+        data_ = [r.to_dict() for r in given_rules]
+        lo, hi = SIZES
+        assert not any(rulebrute.models(whole, data_, k) for k in range(lo, hi + 1))
+        return
     judged = brute_verdicts(res.moments, given_rules, top, variants)
     assume(judged is not None)
     verdicts, kept = judged
@@ -205,7 +213,9 @@ def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, 
             "require",
             2,
         ),
-        ([ds.at_least(2, of=["c"]), ds.one_per_base()], ["c[t]", "c[t-1]"], "one_per_base", 1),
+        # at_least(1), which the model passes: at_least(2) and one_per_base together
+        # admit nothing, a search refused (#52).
+        ([ds.at_least(1, of=["c"]), ds.one_per_base()], ["c[t]", "c[t-1]"], "one_per_base", 1),
         ([ds.at_most(0, tag="rates"), ds.at_least(1, of=["c"])], ["a[t]"], "at_least", 1),
         ([ds.at_most(1, of=["b"]), ds.at_most(0, of=["a"])], ["a[t]", "b[t]"], "at_most", 1),
         ([ds.at_most(0, of=["a"]), ds.at_most(0, of=["b"])], ["a[t]", "b[t]"], "at_most", 0),

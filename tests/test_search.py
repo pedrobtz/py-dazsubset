@@ -312,6 +312,7 @@ def test_progress_without_a_count_reports_none():
         1,
         engine=ds.engine.naive(enumerate_step=Uncounted()),
         progress=lambda d, t: calls.append(t),
+        allow_large=True,  # not counted, so allowed (#52)
     )
     assert calls == [None]
 
@@ -334,15 +335,21 @@ def test_progress_true_without_a_count_draws_the_subsets_done(capsys):
     class Uncounted(ds.steps.Combinations):
         count = None
 
-    run(6, 1, rules=[], engine=ds.engine.naive(enumerate_step=Uncounted()), progress=True)
+    engine = ds.engine.naive(enumerate_step=Uncounted())
+    run(6, 1, rules=[], engine=engine, progress=True, allow_large=True)  # not counted (#52)
     assert capsys.readouterr().err == "\rdazsubset: 12 subsets\n"
 
 
 def test_progress_true_draws_nothing_when_no_batch_is_scored(capsys):
-    # Stage 9, coverage: no subset of one term holds two terms of a, so no batch
-    # reaches the progress line and closing it writes no newline either.
-    _, _, res = run(6, 1, rules=[ds.at_least(2, of=["a"])], progress=True)
-    assert res.ranking.counts == {1: 0}
+    # Stage 9, coverage: an enumeration that yields nothing, so no batch reaches the
+    # progress line and closing it writes no newline either. (A search the rules leave
+    # empty is refused before it runs, #52.)
+    class Nothing(ds.steps.Combinations):
+        def __call__(self, ctx):
+            return iter(())
+
+    _, _, res = run(6, 1, rules=[], engine=ds.engine.naive(enumerate_step=Nothing()), progress=True)
+    assert res.ranking.counts == {1: 12} and res.run["evaluated"] == 0
     assert capsys.readouterr() == ("", "")
 
 
@@ -548,10 +555,13 @@ def test_exclude_keeps_the_sample_the_frame_gives():
 
 
 def test_a_search_no_model_passes_has_no_finalist_and_no_file(tmp_path):
-    rules = [ds.one_per_base(), ds.at_least(3, of=["a"])]
+    # Admitted, then every one rejected by a data rule; a search the structural rules
+    # leave empty is refused before it runs (#52).
+    rules = [ds.one_per_base(), ds.custom(lambda b, c: np.zeros(len(b.idx), dtype=bool))]
     _, _, res = run(13, (1, 2), rules=rules)
     assert len(res) == 0
     assert len(res.ranking) == 0
+    assert res.ranking.attrition[1].admitted == 12
     assert res.table()["kind"].tolist() == ["fixed"]
     with pytest.raises(ValueError, match="no finalist"):
         res.save(tmp_path / "search.json")

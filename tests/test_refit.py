@@ -691,14 +691,28 @@ def test_the_arguments_are_checked():
 
 
 def test_a_finalist_needs_more_rows_than_coefficients():
-    # K = 4 terms + the constant = n = 5: scored by RSS, which needs no residual, but a
-    # refit with no degree of freedom has no covariance (design §8.1, D30).
+    # K = 4 terms + the constant = n = 5: a refit with no degree of freedom has no
+    # covariance (design §8.1, D30). The engine refuses that size before its first
+    # batch, whatever the score (#52), so the ranking here is one made by hand.
     index = pd.period_range("2000Q1", periods=5, freq="Q")
     rng = np.random.default_rng(12)
     df = pd.DataFrame(rng.standard_normal((5, 5)), index=index, columns=["y", *"abcd"])
     space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=ds.steps.TopN())(mom, 4, top=1)
+    engine = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=ds.steps.TopN())
+    with pytest.raises(ValueError, match="more rows than coefficients"):
+        engine(mom, 4, top=1)
+    three = engine(mom, 3, top=1)
+    names = tuple(t.name for t in mom.terms)
+    ranking = ds.engine.Ranking(
+        idx=((0, 1, 2, 3),),
+        terms=(names,),
+        k=np.array([4]),
+        score=np.zeros(1),
+        rss=np.zeros(1),
+        counts={4: 1},
+    )
+    assert len(three) == 1 and names == ("a[t]", "b[t]", "c[t]", "d[t]")
     with pytest.raises(ValueError, match="more rows than coefficients"):
         ds.finalists(mom, df, ranking)
 

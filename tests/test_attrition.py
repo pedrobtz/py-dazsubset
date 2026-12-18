@@ -195,7 +195,8 @@ def test_admitted_equals_rejected_plus_scored_for_every_size(seed, sample, nan):
     if nan:
         steps["fit_step"] = NaNFit()
     steps["keep_step"] = ds.steps.TopN()  # the best 3 of each size
-    ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3)
+    # Sample has no count(ctx), so it needs allow_large (#52).
+    ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3, allow_large=sample)
     for k in (1, 2):
         got = ranking.attrition[k]
         assert list(got.rejected) == ["max_abs_corr", LABEL, "max_vif", "signs", "filter"]

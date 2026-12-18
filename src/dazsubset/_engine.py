@@ -47,6 +47,7 @@ __all__ = [
     "Reference",
     "Run",
     "check_size",
+    "check_sizes",
     "judge",
     "make_contexts",
     "naive",
@@ -233,8 +234,22 @@ def _sizes(k: Any) -> tuple[int, ...]:
     return (_integer(k, "k is a size or a pair (lo, hi); a size", 1),)
 
 
-def check_size(counts: Mapping[int, int | None], *, allow_large: bool) -> None:
-    """Refuse a search above `LIMIT` subsets unless `allow_large` (design §6.4)."""
+def check_size(
+    counts: Mapping[int, int | None], *, allow_large: bool, step: str = "the enumerate step"
+) -> None:
+    """Refuse a search above `LIMIT` subsets, or of a size not counted, unless `allow_large`.
+
+    A count of None is a size the enumerate step cannot count (it has no
+    ``count(ctx)``): its subsets could be any number, so it needs `allow_large` as a
+    count above the limit does (design §6.4, D42).
+    """
+    unknown = [k for k, c in counts.items() if c is None]
+    if unknown and not allow_large:
+        raise ValueError(
+            f"{step} cannot count the subsets of size {unknown[0]} (it has no count(ctx)), "
+            f"so the naive engine's limit of {LIMIT:,} subsets cannot be checked (design "
+            "§6.4): give the step a count(ctx), or pass allow_large=True"
+        )
     known = [c for c in counts.values() if c is not None]
     total = sum(known)
     if total > LIMIT and not allow_large:
@@ -284,6 +299,27 @@ def describe(step: Any) -> str:
 
 
 # --- the engine ----------------------------------------------------------------------------
+
+
+def check_sizes(mom: Moments, sizes: Sequence[int], ruleset: Any) -> None:
+    """Refuse, before the first batch, the sizes no criterion can score, or no subset at all.
+
+    A size whose models, required terms included, have as many coefficients as rows
+    leaves no residual (`_criteria.parameters`), whatever the score, since its refit
+    has none either; and sizes of which the structural rules admit no subset at all
+    (a size above the terms left to choose from, say) leave nothing to search. Each
+    is a `ValueError` before any size is enumerated (#52, D42). A range with some
+    empty sizes runs: their attrition says ``admitted`` 0.
+    """
+    for k in sizes:
+        _criteria.parameters(k + len(ruleset.required), mom)
+    if not any(ruleset.count(k) for k in sizes):
+        free = int(np.count_nonzero(ruleset.searchable))
+        span = f"size {sizes[0]}" if len(sizes) == 1 else f"sizes {sizes[0]} to {sizes[-1]}"
+        raise ValueError(
+            f"the rules admit no subset of {span} (design §8.1), so there is nothing to "
+            f"search: they leave {free} of the {mom.p} candidate terms to choose from"
+        )
 
 
 def _a(kind: str) -> str:
@@ -461,7 +497,8 @@ class NaiveEngine:
         seed : int, default 0
             Seeds ``ctx.rng``.
         allow_large : bool, default False
-            Search more than 1e9 subsets (design §6.4).
+            Search more than 1e9 subsets, or sizes the enumerate step cannot count
+            (design §6.4, D42).
 
         Returns
         -------
@@ -472,6 +509,15 @@ class NaiveEngine:
         ------
         RuleError
             Rules the candidates cannot hold (`ds.rules.ruleset`).
+        ValueError
+            Before the first batch (#52): without `allow_large`, more than 1e9
+            subsets or a size the enumerate step cannot count; a size whose models,
+            required terms included, have as many coefficients as rows; or sizes of
+            which the structural rules admit no subset. During the search, a step
+            that returns the wrong thing, named.
+        TypeError
+            `mom` that is not `ds.Moments`, a `k`, `top`, `variants`, `seed` or
+            `allow_large` of the wrong type, or a step that returns the wrong type.
         """
         return self._run(
             mom,
@@ -516,6 +562,7 @@ class NaiveEngine:
         if not isinstance(allow_large, bool):
             raise TypeError(f"allow_large is True or False, not {allow_large!r}")
         ruleset = _rules.ruleset(rules, mom, sizes)
+        check_sizes(mom, sizes, ruleset)
 
         steps = dict(self._steps)
         steps["keep"] = copy.deepcopy(steps["keep"])  # each search starts afresh
@@ -528,7 +575,11 @@ class NaiveEngine:
         count = getattr(steps["enumerate"], "count", None)
         for ctx in contexts:
             counts[ctx.k] = count(ctx) if callable(count) else None
-        check_size(counts, allow_large=allow_large)
+        check_size(
+            counts,
+            allow_large=allow_large,
+            step=f"the enumerate step {describe(steps['enumerate'])}",
+        )
         known = list(counts.values())
         total = None if None in known else sum(c for c in known if c is not None)
 

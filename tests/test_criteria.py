@@ -121,6 +121,10 @@ def test_tau_k_is_the_brute_force_count_under_the_structural_rules(seed, rules, 
         ranking = ds.engine.naive()(mom, k=(1, 3), rules=[*rules, *extra], top=1)
     except ds.RuleError:
         return
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        assert all(tau(space, data, k) == 0 for k in (1, 2, 3))
+        return
     for k in (1, 2, 3):
         assert ranking.tau[k] == tau(space, data, k), f"k={k}"
 

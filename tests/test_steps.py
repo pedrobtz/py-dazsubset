@@ -38,7 +38,9 @@ STAGE3 = {"score_step": ds.steps.RSS(), "keep_step": ds.steps.TopN()}
 
 
 def run(mom, **steps):
-    return ds.engine.naive(**(STAGE3 | steps))(mom, k=(1, 4), top=8)
+    # A custom enumeration may have no count(ctx), which needs allow_large (#52).
+    allow = "enumerate_step" in steps
+    return ds.engine.naive(**(STAGE3 | steps))(mom, k=(1, 4), top=8, allow_large=allow)
 
 
 def assert_same(ranking, reference, exact=True):
@@ -315,7 +317,8 @@ def test_the_context_holds_the_moments_and_the_terms_as_arrays():
         yield from ()
 
     # Signs on series of several terms need one_per_base (design §7.2).
-    ds.engine.naive(enumerate_step=spy)(mom, k=(1, 2), rules=[ds.one_per_base()], top=4, seed=3)
+    engine = ds.engine.naive(enumerate_step=spy)
+    engine(mom, k=(1, 2), rules=[ds.one_per_base()], top=4, seed=3, allow_large=True)
     ctx = seen[0]
     assert isinstance(ctx.rules, ds.rules.RuleSet) and ctx.rules.one_per_base
     assert [c.k for c in seen] == [1, 2] and ctx.sizes == (1, 2)
@@ -432,7 +435,7 @@ def test_a_step_that_returns_the_wrong_thing_is_named(mom, steps, match):
     with pytest.raises(
         (TypeError, ValueError), match=rf"{kind} step .*{match}|{match}.*{kind} step"
     ):
-        ds.engine.naive(**steps)(mom, k=2, top=3)
+        ds.engine.naive(**steps)(mom, k=2, top=3, allow_large=True)
 
 
 @pytest.mark.parametrize(
@@ -588,7 +591,7 @@ def test_an_enumeration_may_return_any_iterable_and_empty_batches(mom):
     lists = ds.engine.naive(
         enumerate_step=lambda ctx: [np.empty((0, ctx.k), int), np.array([[0, 1]])]
     )
-    assert lists(mom, k=2, top=3).idx == ((0, 1),)
+    assert lists(mom, k=2, top=3, allow_large=True).idx == ((0, 1),)
 
 
 def test_a_filter_that_admits_nothing_gives_an_empty_ranking(mom):
@@ -635,7 +638,7 @@ class UnfinishedKeep(ds.steps.Keep):
 )
 def test_a_keep_step_that_hands_back_the_wrong_thing_is_named(mom, steps, error, match):
     with pytest.raises(error, match=match):
-        ds.engine.naive(**steps)(mom, k=2, top=3)
+        ds.engine.naive(**steps)(mom, k=2, top=3, allow_large=True)
 
 
 def test_steps_and_engines_describe_themselves(mom):

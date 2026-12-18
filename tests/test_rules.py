@@ -128,6 +128,10 @@ def test_structural_rules_admit_exactly_what_their_predicate_admits(seed, rules,
     except ds.RuleError:
         assert contradiction(space, data)
         return
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        assert not any(rulebrute.models(space, data, k) for k in (1, 2, 3))
+        return
     assert not contradiction(space, data)
     for k in (1, 2, 3):
         admitted = rulebrute.models(space, data, k)
@@ -186,6 +190,10 @@ def test_the_enumeration_yields_each_admitted_subset_once_and_nothing_else(seed,
         ds.engine.naive(enumerate_step=spy, batch=batch)(mom, k=(1, 3), rules=rules, top=1)
     except ds.RuleError:
         assert contradiction(space, data)
+        return
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        assert not any(rulebrute.models(space, data, k) for k in (1, 2, 3))
         return
     req = rulebrute.required(space, data)
     for k in (1, 2, 3):
@@ -584,7 +592,8 @@ def test_quotas_straddle_their_limit(rule, admitted):
     # a[t] and b[t] hold two rates terms and one of b.
     mom = frame_space(1)
     model = tuple(mom.bound.X.columns.get_loc(t) for t in ("a[t]", "b[t]"))
-    assert (model in search(mom, [rule], k=2).idx) == admitted
+    # Sizes 2 and 3, so that no quota leaves the search empty (#52).
+    assert (model in search(mom, [rule], k=(2, 3)).by_size(2).idx) == admitted
 
 
 def test_a_required_term_counts_in_a_quota():
@@ -1062,7 +1071,7 @@ def test_the_default_filter_is_the_verdict_as_a_mask():
         seen.append(ctx)
         yield from ()
 
-    ds.engine.naive(enumerate_step=spy)(mom, k=2, rules=rules, top=1)
+    ds.engine.naive(enumerate_step=spy)(mom, k=2, rules=rules, top=1, allow_large=True)
     ctx = seen[0]
     idx = np.array(list(itertools.combinations(range(mom.p), 2)))
     batch = ds.steps.Batch(idx=idx, k=2)
@@ -1083,8 +1092,9 @@ def test_custom_rules_of_one_name_are_counted_apart():
     assert counts.scored == mom.p - 2
 
 
-def test_a_space_with_every_term_excluded_searches_nothing():
+def test_a_space_with_every_term_excluded_is_refused():
+    # Nothing to choose from at any size: refused before the first batch (#52, D42),
+    # where it was an empty ranking.
     mom = frame_space(1)
-    ranking = search(mom, [ds.exclude(s) for s in SERIES], k=(1, 2))
-    assert ranking.idx == () and dict(ranking.counts) == {1: 0, 2: 0}
-    assert ranking.attrition[1].admitted == 0 and ranking.attrition[2].kept == 0
+    with pytest.raises(ValueError, match=r"admit no subset of sizes 1 to 2.*leave 0 of the 12"):
+        search(mom, [ds.exclude(s) for s in SERIES], k=(1, 2))

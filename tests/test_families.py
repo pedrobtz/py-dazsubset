@@ -135,7 +135,8 @@ def test_families_do_not_depend_on_the_order_of_the_enumeration_or_the_batch(one
     rules = [ds.one_per_base()] if one_per_base else []
     reference = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=4, variants=2)
     for engine in (ds.engine.naive(enumerate_step=Shuffled()), ds.engine.naive(batch=1)):
-        ranking = engine(mom, k=(1, 3), rules=rules, top=4, variants=2)
+        # Shuffled has no count(ctx), so it needs allow_large (#52).
+        ranking = engine(mom, k=(1, 3), rules=rules, top=4, variants=2, allow_large=True)
         assert ranking.idx == reference.idx
         np.testing.assert_array_equal(ranking.family, reference.family)
         np.testing.assert_array_equal(ranking.score, reference.score)

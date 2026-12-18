@@ -92,6 +92,10 @@ def test_the_ranked_list_equals_brute_force_over_every_subset(
     X, y, F = brute.generate(seed, n=n, p=p, f=f, collinear=collinear)
     mom = ds.moments(space_of(f), frame_of(X, y, F))
     sizes = range(lo, min(lo + span, 4) + 1)
+    if sizes[0] > p:  # no subset of any size: refused before the first batch (#52)
+        with pytest.raises(ValueError, match="admit no subset"):
+            stage3()(mom, k=(sizes[0], sizes[-1]), top=top)
+        return
     ranking = stage3()(mom, k=(sizes[0], sizes[-1]), top=top)
     assert_ranking_is_brute(ranking, brute_lists(X, y, F, sizes, top), X, y, F)
     assert ranking.terms == tuple(tuple(mom.terms[j].name for j in s) for s in ranking.idx)
@@ -154,9 +158,10 @@ def test_the_same_seed_gives_the_same_list_and_ctx_rng_is_seeded_from_it():
     X, y, F = brute.generate(11, n=30, p=8)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
     engine = stage3(enumerate_step=random_subsets)
-    first = engine(mom, k=(2, 3), top=10, seed=5)
-    again = engine(mom, k=(2, 3), top=10, seed=5)
-    other = engine(mom, k=(2, 3), top=10, seed=6)
+    # random_subsets has no count(ctx), so it needs allow_large (#52).
+    first = engine(mom, k=(2, 3), top=10, seed=5, allow_large=True)
+    again = engine(mom, k=(2, 3), top=10, seed=5, allow_large=True)
+    other = engine(mom, k=(2, 3), top=10, seed=6, allow_large=True)
     assert first.idx == again.idx
     np.testing.assert_array_equal(first.score, again.score)
     assert first.idx != other.idx

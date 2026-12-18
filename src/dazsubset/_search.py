@@ -231,9 +231,10 @@ def search(
     RuleError
         Rules the candidates cannot hold (design §7.2).
     ValueError
-        ``engine="compiled"`` with a custom step or rule, a space above 1e9 subsets
-        without `allow_large`, a size whose criterion has no residual, `rank` given
-        twice, or a step's record that is not JSON data.
+        ``engine="compiled"`` with a custom step or rule; without `allow_large`, a
+        space above 1e9 subsets or a size the enumerate step cannot count; a size
+        whose models leave no residual, or sizes of which the rules admit no subset
+        (#52); `rank` given twice; or a step's record that is not JSON data.
     NotImplementedError
         ``engine="compiled"``, which is 0.3's (design §6.2, D44).
     """
