@@ -563,3 +563,31 @@ def test_a_custom_keep_step_with_families_is_explained_as_families_are():
         assert reason.endswith(", but its family is not among the best 2") or (
             "keeps its best 1 members, which score better" in reason
         )
+
+
+@pytest.mark.parametrize("extra", [-1, 0, 1])
+def test_issue_49_explain_at_k_coefficients_against_n_rows(extra):
+    # K = terms + 1 coefficients against n = 7 rows: at n - 1 the AIC and BIC are
+    # statsmodels'; at n they have no residual (D30), so NaN, where a guard of K <= n
+    # would raise from _criteria; at n + 1 the pivot test refuses the fit first.
+    # Oracle: statsmodels OLS on the bound columns.
+    import statsmodels.api as sm
+
+    n = 7
+    rng = np.random.default_rng(49)
+    X = rng.standard_normal((n, n))
+    y = X[:, 0] + rng.standard_normal(n)
+    res = ds.search(space_of(0), frame_of(X, y, np.empty((n, 0))), 1, top=1)
+    terms = [t.name for t in res.moments.terms][: n - 1 + extra]
+    K = len(terms) + 1
+    assert K == n + extra
+    e = res.explain(terms)
+    assert e.status == "not searched"
+    if extra < 0:
+        fit = sm.OLS(y, sm.add_constant(X[:, : len(terms)])).fit()
+        assert e.rss == pytest.approx(fit.ssr, rel=1e-8)
+        assert e.aic == pytest.approx(fit.aic, rel=1e-8)
+        assert e.bic == pytest.approx(fit.bic, rel=1e-8)
+    else:
+        assert math.isnan(e.aic) and math.isnan(e.bic)
+        assert math.isnan(e.rss) == (extra > 0)
