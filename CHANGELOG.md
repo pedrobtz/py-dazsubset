@@ -14,12 +14,13 @@ sidecar Parquet.
   the sdist and wheel and checks them with `twine check --strict`,
   publishes to TestPyPI on a manual dispatch and runs the example search
   from the uploaded package, and publishes to PyPI on a `v*` tag, by
-  trusted publishing. The wheel ships `py.typed`. `dazmodel` is pinned
-  to `py-dazmodel` 909d3e3 until its 0.1.0 is on PyPI.
+  trusted publishing. The wheel ships `py.typed`. `dazmodel` 0.1.0 comes
+  from PyPI.
 - Tests: the moments' statsmodels oracle fits standardised columns, so a
   column far from zero for its spread no longer fails a correct fit
   (#69); the rules' collinearity oracle is design §5.3's pivot test, not
-  a rank test (#71).
+  a rank test (#71); the rescaling test builds its shifted column
+  exactly, so the input's rounding no longer fails a correct fit (#75).
 
 - **The method and the engine are named apart** (#61, D46), with no
   deprecation since nothing is released:

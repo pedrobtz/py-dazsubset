@@ -480,9 +480,13 @@ wheels = [
 [[package]]
 name = "dazmodel"
 version = "0.1.0"
-source = { git = "https://github.com/pedrobtz/py-dazmodel?rev=909d3e36ea5e5c2b8e95fd91133b08972fd4cc3a#909d3e36ea5e5c2b8e95fd91133b08972fd4cc3a" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e6/01/5ed7ddd9671169862506c73c77aa2c9eb0b7a5da82b033506429026e9d85/dazmodel-0.1.0.tar.gz", hash = "sha256:e27d8a2f94db3c765e9f0b46e48198475af6ec7daf5438a368194f5729be34a0", size = 481803, upload-time = "2026-12-18T13:23:23.438Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5a/aa/8bb64b330fdb9771cb36157f7aa7d4a5fc69eeba130d734639b9cb9e79d2/dazmodel-0.1.0-py3-none-any.whl", hash = "sha256:07922489fa96cc4448397df4bfe366abcb7a90912d4a86dcdf41bd3a251489af", size = 115673, upload-time = "2026-12-18T13:23:21.998Z" },
 ]
 
 [[package]]
@@ -513,7 +517,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dazmodel", git = "https://github.com/pedrobtz/py-dazmodel?rev=909d3e36ea5e5c2b8e95fd91133b08972fd4cc3a" },
+    { name = "dazmodel", specifier = ">=0.1.0" },
     { name = "numpy", specifier = ">=1.26.4" },
     { name = "pandas", specifier = ">=2.2.2" },
     { name = "statsmodels", specifier = ">=0.14.5" },

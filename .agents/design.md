@@ -803,7 +803,7 @@ Settled 2026-12-17 (Stage 1), where this section left the API open:
   pandas does the period arithmetic. A trend needs its `start`.
 - **Names** come from `dazmodel`'s own spelling of a term in
   `Model.equation()`, and the target-chain check from its own correction
-  rule (dazmodel §8.4), both private functions of the pinned commit,
+  rule (dazmodel §8.4), both private functions of `dazmodel` 0.1.0,
   called only from `dazsubset._dazmodel`, until Q17 makes them public.
   Reason: a second spelling could drift from the one hashed into ids;
   the tests compare both with `dazmodel`'s public behaviour.

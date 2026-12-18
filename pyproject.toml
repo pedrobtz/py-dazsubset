@@ -9,9 +9,7 @@ authors = [
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-# Design D23: statsmodels and pandas are hard dependencies. dazmodel comes from a
-# pinned py-dazmodel commit (tool.uv.sources below) until it is on PyPI (roadmap
-# Stage 11).
+# Design D23: statsmodels and pandas are hard dependencies.
 dependencies = [
     "numpy>=1.26.4",
     "pandas>=2.2.2",
@@ -49,10 +47,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
 exclude = [".agents", ".github", "CLAUDE.md", "uv.lock", ".python-version", "docs", ".gitattributes"]
-
-[tool.uv.sources]
-# py-dazmodel main on 2026-12-18 (its 0.1.0, not yet on PyPI).
-dazmodel = { git = "https://github.com/pedrobtz/py-dazmodel", rev = "909d3e36ea5e5c2b8e95fd91133b08972fd4cc3a" }
 
 [dependency-groups]
 # The oracles of later stages (jsonschema for the file, design §10.2) are dev
