@@ -161,3 +161,22 @@ custom rule of a dotted qualname. Rerun with them on GitHub
 | `_criteria.py` (the criteria) | 164 of 172 | 8 | `llf`'s `dtype` dropped (an RSS is float); the reference row's `idx` without `dtype=np.intp`, `ginv` dropped, None or True (not read), and its RSS taken when the fit is refused (it is NaN then) |
 <!-- markdownlint-enable MD013 -->
 
+
+Outside the four modules, the review of 7bcf7aa (#57) found `2.0 * TIE` in
+`_steps._reach`, the margin a keep step holds past its m-th score, surviving
+as `1.0 * TIE`. Equivalent in exact arithmetic, recorded 2026-12-18 and kept
+at 2×: a subset x the rescoring ranks within the first `top` (or `variants`)
+is in a tie group anchored at some a ≤ s_x with s_x ≤ a + TIE |a|. If
+a > s_m, the m = 2 × `top` scores at or below s_m all fall in earlier groups,
+so x ranks m-th or later, past the shortlist; hence a ≤ s_m, and since
+a + TIE |a| increases with a (its slope is 1 ± TIE), s_x ≤ s_m + TIE |s_m|:
+1× holds x. For `Families` the same holds of a family's best member against
+the m-th family's best, m = 2 × `top`, and of a member against its family's
+m-th, m = 2 × `variants`, since a family is ranked by its first member, which
+is in the group of its best score. The second TIE is slack for what exact
+arithmetic leaves out: the rounding of `_reach` and of `order`'s
+`b - a <= TIE |a|` (about ε), and any difference between the score a batch
+gave and the rescoring's of the same row, which no test can bound and the
+design does not promise away (design §6.3, "A keep step holds the ties past
+its margin"). A case that drops a first-ranked subset at 1× would need such
+a difference of order TIE, so none can be built from the engine's own steps.
