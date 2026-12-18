@@ -533,13 +533,20 @@ def rule_from_dict(d: Mapping[str, Any]) -> Rule:
     """The rule `to_dict` gave, or JSON parsed from it (design §7.2).
 
     A ``custom`` rule is rebuilt by importing its ``module:qualname``; the SHA-256
-    of the source found must equal the one recorded. Reading a file can therefore
-    import a module the file names, as `ds.replay` does (design §10.3).
+    of the source found must equal the one recorded. Reading a file's rules can
+    therefore import a module the file names, as the planned ``ds.replay`` (0.2,
+    design §4.1, §10.3) will when it reruns a search from its file.
 
     Parameters
     ----------
     d
         A rule's `to_dict()`, or the JSON parsed from it.
+
+    Returns
+    -------
+    Rule
+        The rule of that record: ``rule_from_dict(r.to_dict()) == r`` for a rule
+        that is not custom; a custom rule's function is the one imported.
 
     Raises
     ------
