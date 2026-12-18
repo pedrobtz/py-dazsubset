@@ -75,7 +75,7 @@ def test_attrition_counts_equal_brute_force_counts(seed, n, p, f, collinear, sig
     data = [r.to_dict() for r in rules]
     label = f"custom:{__name__}:lagged"
     customs = [(label, lagged_plain)] if use[1] else []
-    ranking = ds.engine.naive(keep=ds.steps.TopN())(mom, k=(1, 3), rules=rules, top=top)
+    ranking = ds.engine.naive(keep_step=ds.steps.TopN())(mom, k=(1, 3), rules=rules, top=top)
 
     expected_labels = (
         (["max_abs_corr"] if use[0] else [])
@@ -189,13 +189,14 @@ def test_admitted_equals_rejected_plus_scored_for_every_size(seed, sample, nan):
                 enumerated.append((ctx.k, idx.copy()))
                 yield idx
 
-    steps = {"filter": odd_out}
+    steps = {"filter_step": odd_out}
     if sample:
-        steps["enumerate"] = Recorded()
+        steps["enumerate_step"] = Recorded()
     if nan:
-        steps["fit"] = NaNFit()
-    steps["keep"] = ds.steps.TopN()  # the best 3 of each size
-    ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3)
+        steps["fit_step"] = NaNFit()
+    steps["keep_step"] = ds.steps.TopN()  # the best 3 of each size
+    # Sample has no count(ctx), so it needs allow_large (#52).
+    ranking = ds.engine.naive(**steps)(mom, k=(1, 2), rules=rules, top=3, allow_large=sample)
     for k in (1, 2):
         got = ranking.attrition[k]
         assert list(got.rejected) == ["max_abs_corr", LABEL, "max_vif", "signs", "filter"]
@@ -250,7 +251,7 @@ def test_the_rules_that_read_the_fit_count_the_collinear_before_the_filter():
     assert collinear and all(sum(m) % 2 for m in collinear)
     fine = [m for m in admitted if m not in collinear]
     big = max(max(rulebrute.vifs(space, m)) for m in fine) * 2
-    engine = ds.engine.naive(filter=odd_sum)
+    engine = ds.engine.naive(filter_step=odd_sum)
     first = engine(mom, k=3, rules=[ds.max_vif(big)], top=1).attrition[3]
     assert first.collinear == len(collinear)
     assert first.rejected["filter"] == sum(sum(m) % 2 for m in fine)

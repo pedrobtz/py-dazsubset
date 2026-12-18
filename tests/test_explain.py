@@ -141,7 +141,15 @@ def brute_verdicts(mom, given_rules, top, variants):
 )
 def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, variants):
     space, df = declaration(holdout=0), data(seed, n=36)
-    res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
+    try:
+        res = ds.search(space, df, SIZES, rules=given_rules, top=top, variants=variants)
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        whole = rulebrute.Space.of(ds.moments(space, df))
+        data_ = [r.to_dict() for r in given_rules]
+        lo, hi = SIZES
+        assert not any(rulebrute.models(whole, data_, k) for k in range(lo, hi + 1))
+        return
     judged = brute_verdicts(res.moments, given_rules, top, variants)
     assume(judged is not None)
     verdicts, kept = judged
@@ -205,7 +213,9 @@ def test_explain_agrees_with_brute_force_on_every_model(seed, given_rules, top, 
             "require",
             2,
         ),
-        ([ds.at_least(2, of=["c"]), ds.one_per_base()], ["c[t]", "c[t-1]"], "one_per_base", 1),
+        # at_least(1), which the model passes: at_least(2) and one_per_base together
+        # admit nothing, a search refused (#52).
+        ([ds.at_least(1, of=["c"]), ds.one_per_base()], ["c[t]", "c[t-1]"], "one_per_base", 1),
         ([ds.at_most(0, tag="rates"), ds.at_least(1, of=["c"])], ["a[t]"], "at_least", 1),
         ([ds.at_most(1, of=["b"]), ds.at_most(0, of=["a"])], ["a[t]", "b[t]"], "at_most", 1),
         ([ds.at_most(0, of=["a"]), ds.at_most(0, of=["b"])], ["a[t]", "b[t]"], "at_most", 0),
@@ -312,7 +322,8 @@ def test_issue_48_max_vif_names_the_term_of_the_largest_vif_and_its_value():
     assert e.reason == f"{name} has a VIF of {vif[worst]:.6g}, above max_vif(5)"
 
 
-def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot():
+@pytest.mark.parametrize("rules", [[], [ds.max_vif(1e6)]])
+def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot(rules):
     # In [x0, x2, x3] with x2 = x0 + b z, z orthogonal to the constant and x0, and
     # 1 - R² of x2 on them 5e-9: the pivot test refuses x2, the middle term (the
     # last, [-1], would name x3, whose pivot follows a refused one). Oracle: 1 - R² of
@@ -328,7 +339,9 @@ def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot():
         return X[:, 0] + X[:, 0].std() * math.sqrt(target / (1 - target)) * z
 
     df = _four_columns(49, x2).drop(columns="x1")
-    res = ds.search(space_of(0), df, (1, 3), top=1)
+    # With a rule that reads the fit, the rules' verdict finds it collinear; without,
+    # the fit does (#58: both paths of judge).
+    res = ds.search(space_of(0), df, (1, 3), rules=rules, top=1)
     names = [t.name for t in res.moments.terms]
     assert names == ["x0[t]", "x2[t]", "x3[t]"]
     X = res.moments.bound.X.to_numpy()
@@ -388,7 +401,7 @@ def test_a_custom_rule_and_a_custom_filter_are_named():
         45,
         1,
         rules=[ds.one_per_base(), ds.custom(lagged)],
-        engine=ds.engine.naive(filter=no_c),
+        engine=ds.engine.naive(filter_step=no_c),
         top=1,
     )
     e = res.explain(["a[t-1]"])
@@ -456,7 +469,7 @@ def test_explain_refuses_what_is_not_a_model_of_the_candidates(terms, error, mat
 
 
 def test_without_families_a_model_is_a_finalist_or_kept_by_its_entry():
-    _, _, res = run(50, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=2)
+    _, _, res = run(50, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=2)
     r = res.ranking
     second = res.explain(list(r.idx[1]))
     assert (second.status, second.rank, second.entry, second.family) == ("finalist", 2, 2, None)
@@ -491,10 +504,10 @@ class SeesGinv(ds.steps.EBIC):
 def test_a_model_a_custom_fit_step_refuses_is_rejected_by_the_fit_step():
     # Stage 9, coverage. Oracle: the default engine's full list less the models with
     # c[t], whose scores the custom step, the same OLS, leaves as they were.
-    keep = ds.engine.naive(keep=ds.steps.TopN())
+    keep = ds.engine.naive(keep_step=ds.steps.TopN())
     _, _, full = run(51, (1, 2), engine=keep, top=1000)
     SeesGinv.seen = []
-    refuses = ds.engine.naive(fit=RefusesC(), score=SeesGinv(), keep=ds.steps.TopN())
+    refuses = ds.engine.naive(fit_step=RefusesC(), score_step=SeesGinv(), keep_step=ds.steps.TopN())
     _, _, res = run(51, (1, 2), engine=refuses, top=1000)
     # The rows the fit step kept reach the score step with their G_SS⁻¹.
     assert SeesGinv.seen and max(SeesGinv.seen) < 1e-8
@@ -511,7 +524,7 @@ def test_a_model_a_custom_fit_step_refuses_is_rejected_by_the_fit_step():
 def test_a_model_the_top_n_keep_step_did_not_keep_says_so():
     # Stage 9, coverage. Oracle: the same search keeping every model, whose entry for
     # the model holds its score.
-    engine = ds.engine.naive(keep=ds.steps.TopN())
+    engine = ds.engine.naive(keep_step=ds.steps.TopN())
     _, _, res = run(52, (1, 2), engine=engine, top=2)
     _, _, full = run(52, (1, 2), engine=engine, top=1000)
     last = full.ranking.idx[-1]
@@ -549,7 +562,7 @@ def test_a_custom_keep_step_with_families_is_explained_as_families_are():
     # among the subsets it kept, which the rescoring skips. Oracle: the same search
     # with ds.steps.Families itself.
     _, _, ref = run(53, (1, 2), top=2, variants=1)
-    _, _, res = run(53, (1, 2), engine=ds.engine.naive(keep=Delegated()), top=2, variants=1)
+    _, _, res = run(53, (1, 2), engine=ds.engine.naive(keep_step=Delegated()), top=2, variants=1)
     assert res.ranking.idx == ref.ranking.idx
     assert res.ranking.family.tolist() == ref.ranking.family.tolist()
     reasons = []
@@ -591,3 +604,18 @@ def test_issue_49_explain_at_k_coefficients_against_n_rows(extra):
     else:
         assert math.isnan(e.aic) and math.isnan(e.bic)
         assert math.isnan(e.rss) == (extra > 0)
+
+
+def test_issue_58_judge_refuses_a_subset_the_structural_rules_do_not_admit():
+    # explain checks the structural rules first; judge is handed only what they admit,
+    # and says so when it is not.
+    from dazsubset import _engine
+
+    _, _, res = run(41, (1, 2), rules=[ds.one_per_base()], top=1)
+    ctx = _engine.make_contexts(
+        res.moments, (2,), res._ruleset, top=1, variants=3, seed=0, batch=10
+    )[0]
+    names = [t.name for t in res.moments.terms]
+    row = sorted(names.index(t) for t in ("a[t]", "a[t-1]"))  # two terms of a
+    with pytest.raises(ValueError, match="judge takes a subset the structural rules admit"):
+        _engine.judge(res._engine.steps, row, ctx)

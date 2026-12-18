@@ -170,7 +170,9 @@ class BoundCandidates:
     Notes
     -----
     `X`, `y` and `F` hold the sample's rows, holdout excluded; `frame` holds
-    every column on the sample and the holdout. Each returns a new frame.
+    every column on the sample and the holdout. Each returns a new frame. The
+    object is read-only: its attributes cannot be set or deleted (#54), since the
+    moments and every refit read them.
 
     Parameters
     ----------
@@ -192,13 +194,25 @@ class BoundCandidates:
         frame: pd.DataFrame,
         cost: pd.DataFrame,
     ) -> None:
-        self.candidates = candidates
-        self.sample = sample
-        self.target = target
-        self.fixed = fixed
-        self.terms = terms
-        self._frame = frame
-        self._cost = cost
+        fields = {
+            "candidates": candidates,
+            "sample": sample,
+            "target": target,
+            "fixed": tuple(fixed),
+            "terms": tuple(terms),
+            "_frame": frame,
+            "_cost": cost,
+        }
+        for name, value in fields.items():
+            object.__setattr__(self, name, value)
+
+    __slots__ = ("_cost", "_frame", "candidates", "fixed", "sample", "target", "terms")
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError(f"a BoundCandidates is read-only: {name} cannot be set (#54)")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError(f"a BoundCandidates is read-only: {name} cannot be deleted (#54)")
 
     @property
     def p(self) -> int:

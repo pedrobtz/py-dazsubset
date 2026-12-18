@@ -500,3 +500,22 @@ def test_issue_43_a_target_that_moves_once_or_only_in_the_holdout():
     held = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]}, holdout=1)
     with pytest.raises(ds.CandidatesError, match="constant on the sample, 2000Q1 to 2007Q1"):
         held.bind(df)
+
+
+def test_issue_54_a_bound_declaration_is_read_only():
+    # Moments.bound is what every later fit and refit reads: assigning to it corrupted
+    # them. Its columns were copies already; its attributes are now read-only too.
+    df = frame(1, ["y", "a", "b"], n=20)
+    mom = ds.moments(ds.Candidates("y", chains={"*": [""]}, lags={"*": [0, 1]}), df)
+    bound = mom.bound
+    for name, value in [("terms", ()), ("sample", None), ("fixed", ()), ("candidates", None)]:
+        with pytest.raises(AttributeError, match="read-only"):
+            setattr(bound, name, value)
+        with pytest.raises(AttributeError, match="read-only"):
+            delattr(bound, name)
+    with pytest.raises(AttributeError, match="read-only"):
+        bound.other = 1
+    assert len(bound.terms) == 4 and bound.p == 4
+    X = bound.X
+    X.iloc[0, 0] = 1e9  # a copy each time
+    assert bound.X.iloc[0, 0] != 1e9

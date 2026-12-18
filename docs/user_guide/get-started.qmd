@@ -75,6 +75,13 @@ res
 <SearchResult sha256:de57f040… of diff(logit(default_rate), lag=1)[t]: 50 finalists, 150 kept, k = 1 to 4>
 ```
 
+A long search shows how far it has got with `progress=True`. Ctrl-C
+stops it at the next batch and keeps what it has found, in a result
+marked incomplete that cannot be saved; a second Ctrl-C ends the call.
+Two pressed while one batch is still running count as one, since Python
+handles a signal only once NumPy returns, so press it again after the
+first has taken effect.
+
 `res` is the finalists in rank order, each the best model of its
 family. `table` lists them with their scores, EBIC by default, lower
 being better, then a reference row: the constant alone.

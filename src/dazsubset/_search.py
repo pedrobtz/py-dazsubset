@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import dazmodel as dm
 import numpy as np
@@ -39,8 +39,11 @@ from dazsubset._errors import RefitError
 from dazsubset._fit import ols
 from dazsubset._moments import Moments, moments
 from dazsubset._refit import Finalist, _maxlags
-from dazsubset._space import Sample
+from dazsubset._space import Sample, Term
 from dazsubset._steps import BIC, EBIC, Families
+
+if TYPE_CHECKING:
+    from dazsubset._rules import Rule
 
 __all__ = ["MAX_MODELS", "Explanation", "SearchResult", "search"]
 
@@ -66,7 +69,7 @@ def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
     else:
         raise TypeError(
             f"rank is 'ebic', 'bic', ds.ebic(gamma=...) or ds.bic(), not {rank!r}; a "
-            "score of your own is the engine's: ds.engine.naive(score=...)"
+            "score of your own is the engine's: ds.engine.naive(score_step=...)"
         )
     return engine.with_score(step)
 
@@ -114,7 +117,8 @@ class _Interrupt:
     `requested`, which the engine reads before each batch; a second raises
     `KeyboardInterrupt` with `forced` set, which ends the call. Elsewhere, and for a
     `KeyboardInterrupt` a step raises, the engine stops where it is caught. The
-    previous handler is restored on exit.
+    previous handler is restored on exit, or `signal.default_int_handler` when it was
+    not installed from Python (#53).
     """
 
     def __init__(self) -> None:
@@ -140,8 +144,12 @@ class _Interrupt:
 
     def __exit__(self, *exc: Any) -> None:
         if self._installed:
-            signal.signal(signal.SIGINT, self._previous)
             self._installed = False
+            # None: the previous handler was not installed from Python (an embedding
+            # interpreter's), which signal.signal cannot restore; Python's default
+            # handler is what a Ctrl-C then needs (#53).
+            previous = signal.default_int_handler if self._previous is None else self._previous
+            signal.signal(signal.SIGINT, previous)
 
 
 def _versions() -> dict[str, str | None]:
@@ -161,17 +169,17 @@ def _versions() -> dict[str, str | None]:
 def search(
     space: Candidates,
     df: pd.DataFrame,
-    k: Any,
+    k: int | tuple[int, int],
     *,
-    rules: Any = None,
-    rank: Any = None,
+    rules: Sequence[Rule] | None = None,
+    rank: str | EBIC | BIC | None = None,
     top: int = 50,
     variants: int = 3,
-    engine: Any = "naive",
+    engine: str | NaiveEngine = "naive",
     seed: int = 0,
     allow_large: bool = False,
     maxlags: int | None = None,
-    progress: Any = None,
+    progress: bool | Callable[[int, int | None], object] | None = None,
 ) -> SearchResult:
     """Search every subset of the candidates under the rules, and refit the finalists.
 
@@ -219,7 +227,10 @@ def search(
     SearchResult
         The finalists in rank order, with the full kept list. Ctrl-C during the
         search stops it at the next batch and gives a result marked incomplete,
-        which cannot be saved. A family leader whose refit fails (design §10.1:
+        which cannot be saved; a second Ctrl-C ends the call with
+        `KeyboardInterrupt`. Two that arrive while one batch is still in NumPy count
+        as one, since Python runs a signal handler only between bytecodes (#56):
+        press it again once the first has taken effect. A family leader whose refit fails (design §10.1:
         statsmodels' RSS is not the moments', or `dazmodel` cannot rebuild its
         fitted values) is not a finalist: its `RefitError` is in
         ``refit_errors``, with a `RuntimeWarning` (#42).
@@ -231,9 +242,16 @@ def search(
     RuleError
         Rules the candidates cannot hold (design §7.2).
     ValueError
-        ``engine="compiled"``, a space above 1e9 subsets without `allow_large`, a
-        size whose criterion has no residual, `rank` given twice, or a step's
-        record that is not JSON data.
+        ``engine="compiled"`` with a custom step or rule; without `allow_large`, a
+        space above 1e9 subsets or a size the enumerate step cannot count; a size
+        whose models leave no residual, or sizes of which the rules admit no subset
+        (#52); `rank` given twice; or a step's record that is not JSON data.
+    NotImplementedError
+        ``engine="compiled"``, which is 0.3's (design §6.2, D44).
+    TypeError
+        A `space` that is not `ds.Candidates`, a `df` that is not a DataFrame, a
+        `k`, `top`, `variants`, `seed`, `allow_large`, `maxlags`, `rank`, `engine`
+        or `progress` of the wrong type, or a step that returns the wrong type.
     """
     if not isinstance(space, Candidates):
         raise TypeError(f"search takes a ds.Candidates declaration, not {space!r}")
@@ -713,6 +731,13 @@ class SearchResult(Sequence[Finalist]):
             The columns of `table` but ``also``; ``kind`` is ``"finalist"``,
             ``"refit failed"`` (#42) or ``"variant"``, and ``rank`` is the finalist
             rank or missing.
+
+        Raises
+        ------
+        TypeError
+            A `k` that is not an integer.
+        ValueError
+            A size that was not searched.
         """
         if isinstance(k, bool) or not isinstance(k, int | np.integer):
             raise TypeError(f"k is a size, an integer, not {k!r}")
@@ -766,6 +791,13 @@ class SearchResult(Sequence[Finalist]):
             terms, then each term in the order the models first hold it), with
             HAC standard errors, then ``n``, ``rss``, ``r2``, ``aic`` and ``bic`` of
             the refit and the stage-1 ``score``, under ``estimate``.
+
+        Raises
+        ------
+        TypeError
+            An argument that is not a finalist.
+        ValueError
+            No finalist, or one given twice.
         """
         if not models:
             raise ValueError("compare takes one finalist or more, such as res[0], res[1]")
@@ -809,7 +841,7 @@ class SearchResult(Sequence[Finalist]):
             self._contexts[k] = replace(ctx, sizes=self._sizes)
         return self._contexts[k]
 
-    def explain(self, terms: Sequence[Any]) -> Explanation:
+    def explain(self, terms: Sequence[str | int | Term] | np.ndarray) -> Explanation:
         """Why a model is, or is not, in the list (design §10.3).
 
         Fits that one model from the moments and judges it as the search does:
@@ -828,6 +860,16 @@ class SearchResult(Sequence[Finalist]):
         Returns
         -------
         Explanation
+            The model's status (``"finalist"``, ``"kept"``, ``"not kept"``,
+            ``"rejected"``, ``"refit failed"``, ``"not searched"``), the rule or
+            step that decided it and why, and its fit from the moments.
+
+        Raises
+        ------
+        TypeError
+            Terms that are not a list of names or positions.
+        ValueError
+            No term, a term that is not a candidate's, or a term given twice.
         """
         mom = self._moments
         if isinstance(terms, str) or not isinstance(terms, Sequence | np.ndarray):

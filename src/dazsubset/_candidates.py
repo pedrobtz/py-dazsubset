@@ -62,7 +62,7 @@ class Trend:
         return {"type": "trend", "start": self.start}
 
 
-def trend(start: Any) -> Trend:
+def trend(start: str | pd.Period) -> Trend:
     """A linear trend from `start`, for `Candidates(fixed=...)`.
 
     Parameters
@@ -75,6 +75,12 @@ def trend(start: Any) -> Trend:
     Returns
     -------
     Trend
+        The fixed term, which `to_dict` writes as ``{"type": "trend", "start": ...}``.
+
+    Raises
+    ------
+    CandidatesError
+        A start that is neither a non-empty text nor a pandas ``Period``.
     """
     if type(start).__name__ == "Period":
         start = str(start)
@@ -235,9 +241,9 @@ class Candidates:
         self,
         target: str,
         *,
-        target_chain: Any = "",
-        chains: Mapping[str, Any] | None = None,
-        lags: Mapping[str, Any] | None = None,
+        target_chain: str | dm.Chain | Iterable[Any] = "",
+        chains: Mapping[str, str | dm.Chain | Iterable[Any]] | None = None,
+        lags: Mapping[str, int | Iterable[int]] | None = None,
         tags: Mapping[str, Iterable[str]] | None = None,
         signs: Mapping[str, int] | None = None,
         fixed: Iterable[str | Trend] = (),
@@ -484,6 +490,7 @@ class Candidates:
         Returns
         -------
         BoundCandidates
+            The terms, their columns on the frame and the one common sample.
 
         Raises
         ------

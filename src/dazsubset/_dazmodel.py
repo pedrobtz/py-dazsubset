@@ -15,6 +15,8 @@ both against `dazmodel`'s public behaviour: `Model.equation()` of an exported
 model for the names, and `dm.from_statsmodels`' refusal for the chains.
 """
 
+from __future__ import annotations
+
 from collections.abc import Iterable, Mapping
 from typing import Any
 

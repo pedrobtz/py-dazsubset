@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import copy
 import numbers
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -38,6 +38,9 @@ from dazsubset._steps import (
     context_arrays,
 )
 
+if TYPE_CHECKING:
+    from dazsubset._rules import Rule, RuleSet
+
 __all__ = [
     "LIMIT",
     "TIE",
@@ -47,6 +50,7 @@ __all__ = [
     "Reference",
     "Run",
     "check_size",
+    "check_sizes",
     "judge",
     "make_contexts",
     "naive",
@@ -198,7 +202,13 @@ class Ranking:
         return self.take(np.flatnonzero(self.k == k))
 
     def leaders(self) -> Ranking:
-        """The best member of each family, in rank order: the finalists (design §8.1)."""
+        """The best member of each family, in rank order: the finalists (design §8.1).
+
+        Raises
+        ------
+        ValueError
+            A ranking without families: its keep step is not `ds.steps.Families`.
+        """
         if self.family is None:
             raise ValueError("this ranking has no families: its keep step is not ds.steps.Families")
         _, first = np.unique(self.family, return_index=True)
@@ -233,8 +243,22 @@ def _sizes(k: Any) -> tuple[int, ...]:
     return (_integer(k, "k is a size or a pair (lo, hi); a size", 1),)
 
 
-def check_size(counts: Mapping[int, int | None], *, allow_large: bool) -> None:
-    """Refuse a search above `LIMIT` subsets unless `allow_large` (design §6.4)."""
+def check_size(
+    counts: Mapping[int, int | None], *, allow_large: bool, step: str = "the enumerate step"
+) -> None:
+    """Refuse a search above `LIMIT` subsets, or of a size not counted, unless `allow_large`.
+
+    A count of None is a size the enumerate step cannot count (it has no
+    ``count(ctx)``): its subsets could be any number, so it needs `allow_large` as a
+    count above the limit does (design §6.4, D42).
+    """
+    unknown = [k for k, c in counts.items() if c is None]
+    if unknown and not allow_large:
+        raise ValueError(
+            f"{step} cannot count the subsets of size {unknown[0]} (it has no count(ctx)), "
+            f"so the naive engine's limit of {LIMIT:,} subsets cannot be checked (design "
+            "§6.4): give the step a count(ctx), or pass allow_large=True"
+        )
     known = [c for c in counts.values() if c is not None]
     total = sum(known)
     if total > LIMIT and not allow_large:
@@ -286,6 +310,27 @@ def describe(step: Any) -> str:
 # --- the engine ----------------------------------------------------------------------------
 
 
+def check_sizes(mom: Moments, sizes: Sequence[int], ruleset: Any) -> None:
+    """Refuse, before the first batch, the sizes no criterion can score, or no subset at all.
+
+    A size whose models, required terms included, have as many coefficients as rows
+    leaves no residual (`_criteria.parameters`), whatever the score, since its refit
+    has none either; and sizes of which the structural rules admit no subset at all
+    (a size above the terms left to choose from, say) leave nothing to search. Each
+    is a `ValueError` before any size is enumerated (#52, D42). A range with some
+    empty sizes runs: their attrition says ``admitted`` 0.
+    """
+    for k in sizes:
+        _criteria.parameters(k + len(ruleset.required), mom)
+    if not any(ruleset.count(k) for k in sizes):
+        free = int(np.count_nonzero(ruleset.searchable))
+        span = f"size {sizes[0]}" if len(sizes) == 1 else f"sizes {sizes[0]} to {sizes[-1]}"
+        raise ValueError(
+            f"the rules admit no subset of {span} (design §8.1), so there is nothing to "
+            f"search: they leave {free} of the {mom.p} candidate terms to choose from"
+        )
+
+
 def _a(kind: str) -> str:
     return f"an {kind}" if kind[0] in "aeiou" else f"a {kind}"
 
@@ -308,19 +353,19 @@ def _check_step(kind: str, step: Any) -> Any:
 
 def naive(
     *,
-    enumerate: Any = None,
-    filter: Any = None,
-    fit: Any = None,
-    score: Any = None,
-    keep: Any = None,
+    enumerate_step: Callable[[Context], Iterable[np.ndarray]] | None = None,
+    filter_step: Callable[[Batch, Context], np.ndarray] | None = None,
+    fit_step: Callable[[Batch, Context], Fitted] | None = None,
+    score_step: Callable[[Batch, Context], np.ndarray] | None = None,
+    keep_step: Keep | None = None,
     batch: int = BATCH,
 ) -> NaiveEngine:
     """The naive engine, from its five steps (design §6.1, §6.3).
 
     Parameters
     ----------
-    enumerate, filter, fit, score, keep
-        The steps; each one not given is its default (`ds.steps.Combinations`,
+    enumerate_step, filter_step, fit_step, score_step, keep_step
+        The steps, named by their kind (design §6.3, D41); each one not given is its default (`ds.steps.Combinations`,
         `Rules`, `OLS`, `EBIC`, `Families`), so ``naive()`` is the reference engine. A
         step is a callable with its step's signature, or an instance of a subclass
         of its base class; a keep step is always a `ds.steps.Keep`.
@@ -331,10 +376,24 @@ def naive(
     Returns
     -------
     NaiveEngine
-        Called as ``engine(moments, k, rules=None, top=50, variants=3, seed=0,
+        Called as ``engine(mom, k, rules=None, top=50, variants=3, seed=0,
         allow_large=False)``.
+
+    Raises
+    ------
+    TypeError
+        A step that is not callable, a step of another kind (``score_step=ds.steps.OLS()``),
+        a keep step that is not a `ds.steps.Keep`, or a batch that is not an integer.
+    ValueError
+        A batch below 1.
     """
-    given = {"enumerate": enumerate, "filter": filter, "fit": fit, "score": score, "keep": keep}
+    given = {
+        "enumerate": enumerate_step,
+        "filter": filter_step,
+        "fit": fit_step,
+        "score": score_step,
+        "keep": keep_step,
+    }
     steps = {kind: _check_step(kind, step) for kind, step in given.items()}
     return NaiveEngine(
         steps,
@@ -366,13 +425,13 @@ class Run:
     complete: bool
     enumerated: int
     total: int | None
-    rules: Any
+    rules: RuleSet
 
 
 class NaiveEngine:
     """The naive engine: NumPy batches through five steps (design §6.1, §6.3).
 
-    Built by `naive`, and called as ``engine(moments, k, *, rules=None, top=50,
+    Built by `naive`, and called as ``engine(mom, k, *, rules=None, top=50,
     variants=3, seed=0, allow_large=False)`` to give a `Ranking`.
 
     Parameters
@@ -421,15 +480,15 @@ class NaiveEngine:
         }
 
     def __repr__(self) -> str:
-        steps = ", ".join(f"{kind}={describe(s)}" for kind, s in self._steps.items())
+        steps = ", ".join(f"{kind}_step={describe(s)}" for kind, s in self._steps.items())
         return f"<NaiveEngine {steps}, batch={self._batch}>"
 
     def __call__(
         self,
-        moments: Moments,
-        k: Any,
+        mom: Moments,
+        k: int | tuple[int, int],
         *,
-        rules: Any = None,
+        rules: Sequence[Rule] | None = None,
         top: int = 50,
         variants: int = 3,
         seed: int = 0,
@@ -439,7 +498,7 @@ class NaiveEngine:
 
         Parameters
         ----------
-        moments : Moments
+        mom : Moments
             The moments of the bound declaration (`ds.moments`).
         k : int or (int, int)
             The subset size, or the sizes lo to hi, both included; at least 1.
@@ -455,7 +514,8 @@ class NaiveEngine:
         seed : int, default 0
             Seeds ``ctx.rng``.
         allow_large : bool, default False
-            Search more than 1e9 subsets (design §6.4).
+            Search more than 1e9 subsets, or sizes the enumerate step cannot count
+            (design §6.4, D42).
 
         Returns
         -------
@@ -466,9 +526,18 @@ class NaiveEngine:
         ------
         RuleError
             Rules the candidates cannot hold (`ds.rules.ruleset`).
+        ValueError
+            Before the first batch (#52): without `allow_large`, more than 1e9
+            subsets or a size the enumerate step cannot count; a size whose models,
+            required terms included, have as many coefficients as rows; or sizes of
+            which the structural rules admit no subset. During the search, a step
+            that returns the wrong thing, named.
+        TypeError
+            `mom` that is not `ds.Moments`, a `k`, `top`, `variants`, `seed` or
+            `allow_large` of the wrong type, or a step that returns the wrong type.
         """
         return self._run(
-            moments,
+            mom,
             k,
             rules=rules,
             top=top,
@@ -479,7 +548,7 @@ class NaiveEngine:
 
     def _run(
         self,
-        moments: Moments,
+        mom: Moments,
         k: Any,
         *,
         rules: Any = None,
@@ -501,22 +570,21 @@ class NaiveEngine:
         before it kept, and ``complete`` is False. Without `stop`, a
         `KeyboardInterrupt` propagates.
         """
-        if not isinstance(moments, Moments):
-            raise TypeError(
-                f"the engine searches ds.Moments (ds.moments(space, df)), not {moments!r}"
-            )
+        if not isinstance(mom, Moments):
+            raise TypeError(f"the engine searches ds.Moments (ds.moments(space, df)), not {mom!r}")
         sizes = _sizes(k)
         top = _integer(top, "top is", 1)
         variants = _integer(variants, "variants is", 1)
         seed = _integer(seed, "seed is", 0)
         if not isinstance(allow_large, bool):
             raise TypeError(f"allow_large is True or False, not {allow_large!r}")
-        ruleset = _rules.ruleset(rules, moments, sizes)
+        ruleset = _rules.ruleset(rules, mom, sizes)
+        check_sizes(mom, sizes, ruleset)
 
         steps = dict(self._steps)
         steps["keep"] = copy.deepcopy(steps["keep"])  # each search starts afresh
         contexts = make_contexts(
-            moments, sizes, ruleset, top=top, variants=variants, seed=seed, batch=self._batch
+            mom, sizes, ruleset, top=top, variants=variants, seed=seed, batch=self._batch
         )
         base = contexts[0]
 
@@ -524,7 +592,11 @@ class NaiveEngine:
         count = getattr(steps["enumerate"], "count", None)
         for ctx in contexts:
             counts[ctx.k] = count(ctx) if callable(count) else None
-        check_size(counts, allow_large=allow_large)
+        check_size(
+            counts,
+            allow_large=allow_large,
+            step=f"the enumerate step {describe(steps['enumerate'])}",
+        )
         known = list(counts.values())
         total = None if None in known else sum(c for c in known if c is not None)
 
@@ -556,9 +628,9 @@ class NaiveEngine:
         ranking = rescore(steps, contexts, MappingProxyType(counts))
         ranking = replace(
             ranking,
-            n=moments.n,
+            n=mom.n,
             tau=MappingProxyType({ctx.k: ruleset.count(ctx.k) for ctx in contexts}),
-            reference=_criteria.reference(moments, ruleset),
+            reference=_criteria.reference(mom, ruleset),
         )
         out = steps["keep"].shortlist(ranking, base)
         if not isinstance(out, Ranking):
@@ -576,7 +648,7 @@ class NaiveEngine:
             rules=ruleset,
         )
 
-    def with_score(self, score: Any) -> NaiveEngine:
+    def with_score(self, score: Callable[[Batch, Context], np.ndarray]) -> NaiveEngine:
         """The same engine with another score step (`ds.search`'s ``rank=``, design §12).
 
         Refused when the engine was given its own score step: the ranking is then
@@ -586,14 +658,19 @@ class NaiveEngine:
         ----------
         score : Score or callable
             The score step, such as ``ds.ebic(gamma=0.5)`` or ``ds.bic()``.
+
+        Raises
+        ------
+        ValueError
+            An engine given its own score step: the ranking would be given twice.
         """
         if "score" in self._given:
             raise ValueError(
                 f"the ranking is given twice: rank= and the engine's own score step "
                 f"{describe(self._steps['score'])}; give one of them"
             )
-        steps = {kind: s for kind, s in self._steps.items() if kind in self._given}
-        return naive(**steps, score=score, batch=self._batch)
+        steps = {f"{kind}_step": s for kind, s in self._steps.items() if kind in self._given}
+        return naive(**steps, score_step=score, batch=self._batch)
 
 
 def make_contexts(
@@ -664,42 +741,42 @@ def _batches(step: Any, ctx: Context) -> Iterator[np.ndarray]:
             )
     required = ctx.rules.required
     for idx in rows:
-        arr = _check_idx(step, idx, ctx, ctx.k)
+        arr = _check_idx("enumerate", step, idx, ctx, ctx.k)
         if required:
             # The required terms are in every model, and not in k (design §8.1).
             full = np.empty((len(arr), ctx.k + len(required)), dtype=np.intp)
             full[:, : ctx.k] = arr
             full[:, ctx.k :] = required
-            arr = _check_idx(step, full, ctx, ctx.k + len(required), required=True)
+            arr = _check_idx("enumerate", step, full, ctx, ctx.k + len(required), required=True)
         yield arr
 
 
 def _check_idx(
-    step: Any, idx: Any, ctx: Context, width: int, *, required: bool = False
+    kind: str, step: Any, idx: Any, ctx: Context, width: int, *, required: bool = False
 ) -> np.ndarray:
+    """The rows a step gave, checked and sorted: `kind` names the step in the errors.
+
+    Each row is `width` wide, required terms included, in range 0 to p - 1 and holds
+    no term twice; the enumerate step's rows, and the keep step's kept ones (#51).
+    """
     arr = np.asarray(idx)
-    name = describe(step)
+    name = f"the {kind} step {describe(step)}"
     if arr.ndim != 2 or arr.shape[1] != width:
-        raise ValueError(
-            f"the enumerate step {name} gave an array of shape {arr.shape}, not (B, {width})"
-        )
+        raise ValueError(f"{name} gave an array of shape {arr.shape}, not (B, {width})")
     if arr.size and (arr.dtype == bool or not np.issubdtype(arr.dtype, np.integer)):
-        raise TypeError(f"the enumerate step {name} gave {arr.dtype} values, not integer positions")
+        raise TypeError(f"{name} gave {arr.dtype} values, not integer positions")
     arr = np.sort(arr.astype(np.intp, copy=False), axis=1)
     if arr.size:
         bad = arr[(arr[:, 0] < 0) | (arr[:, -1] >= ctx.p)]
         if bad.size:
             j = int(bad[0][0] if bad[0][0] < 0 else bad[0][-1])
-            raise ValueError(
-                f"the enumerate step {name} gave position {j}, not a candidate's, 0 to {ctx.p - 1}"
-            )
-        if ctx.k > 1:
+            raise ValueError(f"{name} gave position {j}, not a candidate's, 0 to {ctx.p - 1}")
+        if width > 1:  # the row's width, required terms included (#51)
             rows = np.flatnonzero((arr[:, 1:] == arr[:, :-1]).any(axis=1))
             if rows.size:
                 also = " (with the required terms, which the engine adds)" if required else ""
                 raise ValueError(
-                    f"the enumerate step {name} gave a subset holding a term twice{also}: "
-                    f"{arr[rows[0]].tolist()}"
+                    f"{name} gave a subset holding a term twice{also}: {arr[rows[0]].tolist()}"
                 )
     return readonly(arr)
 
@@ -861,7 +938,8 @@ def rescore(
     The one routine every engine's output goes through: the kept subsets of each
     size, distinct and in lexicographic order, are fitted and scored again by the
     engine's own fit and score steps, then ranked by `order`. A kept row holds the
-    required terms; its size is the searched terms' (design §8.1).
+    required terms; its size is the searched terms' (design §8.1). `contexts` holds
+    one per size, so one at least.
     """
     by_size: dict[int, list[np.ndarray]] = {}
     for idx in steps["keep"].kept():
@@ -881,7 +959,7 @@ def rescore(
         width = ctx.k + len(ctx.rules.required)
         if width not in by_size:
             continue
-        rows = _check_idx(steps["enumerate"], np.concatenate(by_size[width]), ctx, width)
+        rows = _check_idx("keep", steps["keep"], np.concatenate(by_size[width]), ctx, width)
         rows = readonly(np.unique(rows, axis=0))
         batch = _fitted(steps, Batch(idx=rows, k=width), ctx)
         idx_all += [tuple(int(j) for j in r) for r in batch.idx]
@@ -892,16 +970,12 @@ def rescore(
     rss = np.concatenate(rss_all) if rss_all else np.empty(0)
     width = np.array([len(i) for i in idx_all], dtype=np.intp)
     ranked = order(score, k_all, idx_all)
-    names = contexts[0].names if contexts else ()
-    scale = float(contexts[0].moments.scale[-1]) ** 2 if contexts else 1.0
-    rss = rss[ranked] * scale
-    if contexts:
-        n, f = contexts[0].n, contexts[0].moments.f
-        K = width[ranked] + 1 + f
-        with np.errstate(divide="ignore", invalid="ignore"):
-            aic, bic = _criteria.aic(rss, n, K), _criteria.bic(rss, n, K)
-    else:
-        aic = bic = np.empty(0)
+    first = contexts[0]  # a search has one size at least (#58)
+    names = first.names
+    rss = rss[ranked] * float(first.moments.scale[-1]) ** 2
+    K = width[ranked] + 1 + first.moments.f
+    with np.errstate(divide="ignore", invalid="ignore"):
+        aic, bic = _criteria.aic(rss, first.n, K), _criteria.bic(rss, first.n, K)
     return Ranking(
         idx=tuple(idx_all[i] for i in ranked),
         terms=tuple(tuple(names[j] for j in idx_all[i]) for i in ranked),
@@ -920,10 +994,10 @@ def rescore(
 def resolve(engine: Any = "naive", *, custom: Sequence[Any] = ()) -> NaiveEngine:
     """The engine a search asks for: ``"naive"``, ``"compiled"`` or an engine (design §12).
 
-    The compiled engine is 0.3's (design §6.2), so ``"compiled"`` is an error in 0.1,
-    and with a custom step (a rule's ``ds.custom``, a custom engine step), the error
-    names it: custom steps run in the naive engine only, never by a silent switch
-    (design §6.3).
+    The compiled engine is 0.3's (design §6.2), so ``"compiled"`` is a
+    `NotImplementedError` in 0.1 (D44); with a custom step (a rule's ``ds.custom``, a
+    custom engine step), it is a `ValueError` naming the step: custom steps run in the
+    naive engine only, never by a silent switch (design §6.3).
     """
     if isinstance(engine, NaiveEngine):
         return engine
@@ -937,7 +1011,7 @@ def resolve(engine: Any = "naive", *, custom: Sequence[Any] = ()) -> NaiveEngine
                 f"the custom step {describe(custom[0])} runs in the naive engine only "
                 "(design §6.3); use engine='naive'"
             )
-        raise ValueError(
+        raise NotImplementedError(
             "the compiled engine is planned for 0.3 (design §6.2) and is not in this "
             "version; use engine='naive'"
         )

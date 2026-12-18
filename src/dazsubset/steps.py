@@ -16,6 +16,8 @@ What they pass: `Context` (read-only, one per subset size), `Batch` (the subsets
 what the steps made of them) and `ds.Fitted` (what a fit step returns).
 """
 
+from __future__ import annotations
+
 from dazsubset._steps import (
     BIC,
     EBIC,

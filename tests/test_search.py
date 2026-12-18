@@ -107,7 +107,7 @@ def test_search_is_the_moments_the_engine_and_the_refits_in_a_row(fixed):
 def test_rank_is_the_score_step_of_the_ranking(rank, step):
     space, df, res = run(2, (1, 2), rank=rank, top=3)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score=step)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
+    ranking = ds.engine.naive(score_step=step)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
     same_ranking(res.ranking, ranking)
     (record,) = [s for s in res.inputs["steps"] if s["step"] == "score"]
     assert record == {"step": "score", "name": type(step).__name__, "params": step.to_dict()}
@@ -118,9 +118,11 @@ def test_rank_keeps_the_engines_other_steps():
         fitted = ds.steps.OLS()(batch, ctx)
         return ds.Fitted(beta=fitted.beta, rss=fitted.rss / 2, ginv=fitted.ginv)
 
-    space, df, res = run(2, 1, engine=ds.engine.naive(fit=halved, batch=7), rank="bic", top=2)
+    space, df, res = run(2, 1, engine=ds.engine.naive(fit_step=halved, batch=7), rank="bic", top=2)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(fit=halved, score=ds.bic())(mom, 1, rules=[ds.one_per_base()], top=2)
+    ranking = ds.engine.naive(fit_step=halved, score_step=ds.bic())(
+        mom, 1, rules=[ds.one_per_base()], top=2
+    )
     same_ranking(res.ranking, ranking)
     assert res.run["batch"] == 7
     assert not res.replayable
@@ -134,7 +136,7 @@ def test_rank_keeps_the_engines_other_steps():
         ({"rank": lambda batch, ctx: batch.rss}, TypeError, "the engine's"),
         ({"rank": ds.steps.RSS()}, TypeError, "ds.engine.naive"),
         (
-            {"rank": "bic", "engine": ds.engine.naive(score=ds.bic())},
+            {"rank": "bic", "engine": ds.engine.naive(score_step=ds.bic())},
             ValueError,
             "given twice",
         ),
@@ -146,9 +148,11 @@ def test_rank_is_refused_when_it_is_not_a_criterion_or_is_given_twice(kw, error,
 
 
 def test_the_engines_own_score_step_ranks_without_rank():
-    space, df, res = run(2, (1, 2), engine=ds.engine.naive(score=ds.steps.RSS()), top=3)
+    space, df, res = run(2, (1, 2), engine=ds.engine.naive(score_step=ds.steps.RSS()), top=3)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score=ds.steps.RSS())(mom, (1, 2), rules=[ds.one_per_base()], top=3)
+    ranking = ds.engine.naive(score_step=ds.steps.RSS())(
+        mom, (1, 2), rules=[ds.one_per_base()], top=3
+    )
     same_ranking(res.ranking, ranking)
 
 
@@ -164,15 +168,15 @@ def test_top_and_variants_reach_the_keep_step_and_the_record(top, variants):
 
 
 def test_a_keep_step_without_families_refits_the_first_top():
-    _, _, res = run(4, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=3)
+    _, _, res = run(4, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=3)
     assert res.ranking.family is None
     assert [f.idx for f in res] == list(res.ranking.idx[:3])
     assert [f.rank for f in res] == [1, 2, 3]
     assert all(f.family is None for f in res)
 
 
-def test_the_compiled_engine_is_refused_and_names_a_custom_rule():
-    with pytest.raises(ValueError, match=r"planned for 0\.3"):
+def test_issue_63_the_compiled_engine_is_refused_and_names_a_custom_rule():
+    with pytest.raises(NotImplementedError, match=r"planned for 0\.3"):
         run(engine="compiled")
 
     def house(batch, ctx):
@@ -204,7 +208,7 @@ def test_a_keyboard_interrupt_leaves_an_incomplete_result_that_refuses_to_save(t
     # Under one_per_base, 12 models of one term and 48 of two (66 less the 18 pairs
     # of one series), in batches of 5: the interrupt comes instead of the fifth.
     step = Interrupting(at=5)
-    _, _, res = run(5, (1, 2), engine=ds.engine.naive(enumerate=step, batch=5), top=3)
+    _, _, res = run(5, (1, 2), engine=ds.engine.naive(enumerate_step=step, batch=5), top=3)
     assert not res.complete
     # What it kept is what a search of the batches that ran keeps: their counts.
     ran = {k: sum(len(idx) for kk, idx in step.seen if kk == k) for k in (1, 2)}
@@ -265,12 +269,37 @@ def test_a_second_ctrl_c_ends_the_call_and_restores_the_handler():
     assert signal.getsignal(signal.SIGINT) is before
 
 
+@pytest.mark.skipif(not main_thread(), reason="a signal handler is set in the main thread only")
+def test_issue_53_a_handler_not_installed_from_python_is_restored_as_the_default(monkeypatch):
+    # signal.signal returns None for a handler not installed from Python (an embedding
+    # interpreter's); restoring None was a TypeError that left the search's handler in
+    # place. The default handler is restored instead.
+    from dazsubset import _search
+
+    real = signal.signal
+    installed = []
+
+    def embedded(signum, handler):
+        previous = real(signum, handler)
+        installed.append(handler)
+        return None if len(installed) == 1 else previous
+
+    monkeypatch.setattr(_search.signal, "signal", embedded)
+    try:
+        _, _, res = run(5, (1, 2), engine=ds.engine.naive(batch=5), top=3)
+        assert res.complete
+        assert installed[-1] is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        real(signal.SIGINT, signal.default_int_handler)
+
+
 def test_a_keyboard_interrupt_outside_the_main_thread_also_stops_the_search():
     out = {}
 
     def target():
         step = Interrupting(at=2)
-        out["res"] = run(5, (1, 2), engine=ds.engine.naive(enumerate=step, batch=5), top=2)[2]
+        out["res"] = run(5, (1, 2), engine=ds.engine.naive(enumerate_step=step, batch=5), top=2)[2]
 
     t = threading.Thread(target=target)
     t.start()
@@ -303,7 +332,13 @@ def test_progress_without_a_count_reports_none():
         count = None
 
     calls = []
-    run(6, 1, engine=ds.engine.naive(enumerate=Uncounted()), progress=lambda d, t: calls.append(t))
+    run(
+        6,
+        1,
+        engine=ds.engine.naive(enumerate_step=Uncounted()),
+        progress=lambda d, t: calls.append(t),
+        allow_large=True,  # not counted, so allowed (#52)
+    )
     assert calls == [None]
 
 
@@ -325,15 +360,21 @@ def test_progress_true_without_a_count_draws_the_subsets_done(capsys):
     class Uncounted(ds.steps.Combinations):
         count = None
 
-    run(6, 1, rules=[], engine=ds.engine.naive(enumerate=Uncounted()), progress=True)
+    engine = ds.engine.naive(enumerate_step=Uncounted())
+    run(6, 1, rules=[], engine=engine, progress=True, allow_large=True)  # not counted (#52)
     assert capsys.readouterr().err == "\rdazsubset: 12 subsets\n"
 
 
 def test_progress_true_draws_nothing_when_no_batch_is_scored(capsys):
-    # Stage 9, coverage: no subset of one term holds two terms of a, so no batch
-    # reaches the progress line and closing it writes no newline either.
-    _, _, res = run(6, 1, rules=[ds.at_least(2, of=["a"])], progress=True)
-    assert res.ranking.counts == {1: 0}
+    # Stage 9, coverage: an enumeration that yields nothing, so no batch reaches the
+    # progress line and closing it writes no newline either. (A search the rules leave
+    # empty is refused before it runs, #52.)
+    class Nothing(ds.steps.Combinations):
+        def __call__(self, ctx):
+            return iter(())
+
+    _, _, res = run(6, 1, rules=[], engine=ds.engine.naive(enumerate_step=Nothing()), progress=True)
+    assert res.ranking.counts == {1: 12} and res.run["evaluated"] == 0
     assert capsys.readouterr() == ("", "")
 
 
@@ -381,7 +422,7 @@ def test_the_result_is_a_read_only_sequence_of_finalists():
 def test_table_without_families_has_no_family_and_no_other_member():
     # Stage 9, coverage: with a keep step that forms no families (TopN), every finalist
     # row has no family and an empty `also`, though other entries are kept.
-    _, _, res = run(8, (1, 2), engine=ds.engine.naive(keep=ds.steps.TopN()), top=3)
+    _, _, res = run(8, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=3)
     t = res.table()
     fin = t[t["kind"] == "finalist"]
     assert len(res.ranking) > len(res) == len(fin)
@@ -431,7 +472,7 @@ def test_table_lists_the_finalists_then_the_reference_rows():
 
 
 def test_the_reference_rows_have_no_score_under_a_score_of_another_kind():
-    _, _, res = run(8, 1, engine=ds.engine.naive(score=ds.steps.RSS()), top=2)
+    _, _, res = run(8, 1, engine=ds.engine.naive(score_step=ds.steps.RSS()), top=2)
     ref = res.table().query("kind == 'fixed'")
     assert ref["score"].isna().all()
     assert ref["rss"].notna().all()
@@ -539,10 +580,13 @@ def test_exclude_keeps_the_sample_the_frame_gives():
 
 
 def test_a_search_no_model_passes_has_no_finalist_and_no_file(tmp_path):
-    rules = [ds.one_per_base(), ds.at_least(3, of=["a"])]
+    # Admitted, then every one rejected by a data rule; a search the structural rules
+    # leave empty is refused before it runs (#52).
+    rules = [ds.one_per_base(), ds.custom(lambda b, c: np.zeros(len(b.idx), dtype=bool))]
     _, _, res = run(13, (1, 2), rules=rules)
     assert len(res) == 0
     assert len(res.ranking) == 0
+    assert res.ranking.attrition[1].admitted == 12
     assert res.table()["kind"].tolist() == ["fixed"]
     with pytest.raises(ValueError, match="no finalist"):
         res.save(tmp_path / "search.json")
@@ -587,3 +631,14 @@ def test_the_hac_lags_are_the_callers_or_the_newey_west_rule():
     assert default.inputs["maxlags"] == default[0].maxlags == _search._maxlags(None, 36)
     _, _, given = run(14, 1, top=1, maxlags=0)
     assert given.inputs["maxlags"] == given[0].maxlags == 0
+
+
+def test_issue_58_a_wrong_allow_large_is_refused_before_the_frame_is_bound():
+    # search checks its own arguments before bind, so a frame it cannot bind does not
+    # hide them; the engine's check alone would come after the bind.
+    space = declaration()
+    df = data(1).drop(columns="a")  # a series of the declaration is missing
+    with pytest.raises(ds.CandidatesError):
+        ds.search(space, df, 1)
+    with pytest.raises(TypeError, match="allow_large is True or False"):
+        ds.search(space, df, 1, allow_large=1)

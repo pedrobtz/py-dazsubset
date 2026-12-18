@@ -33,7 +33,7 @@ RTOL = 1e-10
 
 def stage3(**steps):
     """The naive engine scoring by RSS and keeping the best `top` of each size."""
-    return ds.engine.naive(**({"score": ds.steps.RSS(), "keep": ds.steps.TopN()} | steps))
+    return ds.engine.naive(**({"score_step": ds.steps.RSS(), "keep_step": ds.steps.TopN()} | steps))
 
 
 # --- the brute-force ranking -------------------------------------------------------------
@@ -92,6 +92,10 @@ def test_the_ranked_list_equals_brute_force_over_every_subset(
     X, y, F = brute.generate(seed, n=n, p=p, f=f, collinear=collinear)
     mom = ds.moments(space_of(f), frame_of(X, y, F))
     sizes = range(lo, min(lo + span, 4) + 1)
+    if sizes[0] > p:  # no subset of any size: refused before the first batch (#52)
+        with pytest.raises(ValueError, match="admit no subset"):
+            stage3()(mom, k=(sizes[0], sizes[-1]), top=top)
+        return
     ranking = stage3()(mom, k=(sizes[0], sizes[-1]), top=top)
     assert_ranking_is_brute(ranking, brute_lists(X, y, F, sizes, top), X, y, F)
     assert ranking.terms == tuple(tuple(mom.terms[j].name for j in s) for s in ranking.idx)
@@ -153,10 +157,11 @@ def random_subsets(ctx):
 def test_the_same_seed_gives_the_same_list_and_ctx_rng_is_seeded_from_it():
     X, y, F = brute.generate(11, n=30, p=8)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
-    engine = stage3(enumerate=random_subsets)
-    first = engine(mom, k=(2, 3), top=10, seed=5)
-    again = engine(mom, k=(2, 3), top=10, seed=5)
-    other = engine(mom, k=(2, 3), top=10, seed=6)
+    engine = stage3(enumerate_step=random_subsets)
+    # random_subsets has no count(ctx), so it needs allow_large (#52).
+    first = engine(mom, k=(2, 3), top=10, seed=5, allow_large=True)
+    again = engine(mom, k=(2, 3), top=10, seed=5, allow_large=True)
+    other = engine(mom, k=(2, 3), top=10, seed=6, allow_large=True)
     assert first.idx == again.idx
     np.testing.assert_array_equal(first.score, again.score)
     assert first.idx != other.idx
@@ -192,7 +197,7 @@ def flat(batch, ctx):
 def test_exact_ties_come_out_in_lexicographic_order(batch):
     X, y, F = brute.generate(4, n=30, p=7)
     mom = ds.moments(space_of(0), frame_of(X, y, F))
-    ranking = stage3(score=flat, batch=batch)(mom, k=(1, 3), top=6)
+    ranking = stage3(score_step=flat, batch=batch)(mom, k=(1, 3), top=6)
     expected = []
     for k in (1, 2, 3):
         expected += list(brute.subsets(7, [k]))[:6]
@@ -238,7 +243,7 @@ def test_ties_within_a_relative_1e_10_straddle_the_limit(a):
     assert _engine.TIE == 1e-10
     for what, (b, tied) in cases.items():
         # Term 0 scores b, worse than term 1's a: a tie puts term 0 first by index.
-        ranking = ds.engine.naive(score=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
+        ranking = ds.engine.naive(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
         expected = ((0,), (1,), (2,)) if tied else ((1,), (0,), (2,))
         assert ranking.idx == expected, f"{what}: b - a = {b - a!r}"
 
@@ -253,7 +258,7 @@ def test_a_score_exactly_at_the_tie_tolerance_ties(monkeypatch, a):
     at = a + tie * abs(a)
     assert at - a == tie * abs(a)
     for b, tied in [(at, True), (np.nextafter(at, np.inf), False)]:
-        ranking = ds.engine.naive(score=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
+        ranking = ds.engine.naive(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
         assert ranking.idx == (((0,), (1,), (2,)) if tied else ((1,), (0,), (2,))), b - a
 
 
@@ -263,7 +268,7 @@ def test_a_tie_group_is_anchored_at_its_best_score():
     # Term 2 is best; term 1 within 0.6e-10 of it, term 0 within 0.6e-10 of term 1
     # but 1.2e-10 from term 2: terms 2 and 1 tie, term 0 starts the next group.
     values = [1.0 + 1.2e-10, 1.0 + 0.6e-10, 1.0]
-    ranking = ds.engine.naive(score=scores_of(values))(mom, k=1, top=3)
+    ranking = ds.engine.naive(score_step=scores_of(values))(mom, k=1, top=3)
     assert ranking.idx == ((1,), (2,), (0,))
 
 
@@ -281,7 +286,7 @@ def test_a_tie_group_wider_than_the_margin_keeps_its_first_subset(keep, batch):
     values = np.full(mom.p, 5.0)
     values[:4] = [1.0 + 4e-13, 1.0, 1.0 + 1e-13, 1.0 + 2e-13]
     step = ds.steps.TopN() if keep == "TopN" else ds.steps.Families()
-    engine = ds.engine.naive(score=scores_of(values), keep=step, batch=batch)
+    engine = ds.engine.naive(score_step=scores_of(values), keep_step=step, batch=batch)
     ranking = engine(mom, k=1, top=1, variants=1)
     assert ranking.idx == ((0,),)
 
@@ -344,15 +349,20 @@ def house_rule(batch, ctx):
     return np.ones(len(batch.idx), dtype=bool)
 
 
-def test_the_compiled_engine_is_an_error_in_0_1():
-    with pytest.raises(ValueError, match=r"compiled engine.*0\.3"):
+def test_issue_63_the_compiled_engine_is_not_implemented_in_0_1():
+    # "Not yet" is NotImplementedError, apart from a malformed engine's ValueError (D44).
+    with pytest.raises(NotImplementedError, match=r"compiled engine.*0\.3") as err:
         _engine.resolve("compiled")
+    assert not isinstance(err.value, ValueError)
+    with pytest.raises(ValueError, match="naive") as err:
+        _engine.resolve("fast")
+    assert not isinstance(err.value, NotImplementedError)
 
 
 def test_the_compiled_engine_with_a_custom_step_names_the_step():
     with pytest.raises(ValueError, match=r"test_engine:house_rule.*naive engine only"):
         _engine.resolve("compiled", custom=[house_rule])
-    engine = ds.engine.naive(filter=house_rule)
+    engine = ds.engine.naive(filter_step=house_rule)
     with pytest.raises(ValueError, match=r"test_engine:house_rule.*naive engine only"):
         _engine.resolve("compiled", custom=engine.custom)
 
@@ -361,7 +371,7 @@ def test_resolve_gives_the_naive_engine():
     engine = _engine.resolve("naive")
     assert isinstance(engine, ds.engine.NaiveEngine)
     assert engine.to_dict() == ds.engine.naive().to_dict()
-    mine = ds.engine.naive(score=flat)
+    mine = ds.engine.naive(score_step=flat)
     assert _engine.resolve(mine) is mine
     with pytest.raises(ValueError, match="naive"):
         _engine.resolve("fast")

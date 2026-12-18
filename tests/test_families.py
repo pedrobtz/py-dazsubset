@@ -134,8 +134,9 @@ def test_families_do_not_depend_on_the_order_of_the_enumeration_or_the_batch(one
     mom = frame_space(13, fixed=True)
     rules = [ds.one_per_base()] if one_per_base else []
     reference = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=4, variants=2)
-    for engine in (ds.engine.naive(enumerate=Shuffled()), ds.engine.naive(batch=1)):
-        ranking = engine(mom, k=(1, 3), rules=rules, top=4, variants=2)
+    for engine in (ds.engine.naive(enumerate_step=Shuffled()), ds.engine.naive(batch=1)):
+        # Shuffled has no count(ctx), so it needs allow_large (#52).
+        ranking = engine(mom, k=(1, 3), rules=rules, top=4, variants=2, allow_large=True)
         assert ranking.idx == reference.idx
         np.testing.assert_array_equal(ranking.family, reference.family)
         np.testing.assert_array_equal(ranking.score, reference.score)
@@ -165,12 +166,12 @@ def test_the_families_step_takes_top_and_variants_or_reads_the_search():
     mom = frame_space(9)
     rules = [ds.one_per_base()]
     by_call = ds.engine.naive()(mom, k=(1, 2), rules=rules, top=3, variants=1)
-    by_step = ds.engine.naive(keep=ds.steps.Families(top=3, variants=1))(
+    by_step = ds.engine.naive(keep_step=ds.steps.Families(top=3, variants=1))(
         mom, k=(1, 2), rules=rules, top=50, variants=3
     )
     assert by_step.idx == by_call.idx and len(by_call) == 3
     assert ds.engine.naive().steps["keep"].to_dict() == {"top": None, "variants": None}
-    record = ds.engine.naive(keep=ds.steps.Families(top=3, variants=1)).to_dict()["steps"][4]
+    record = ds.engine.naive(keep_step=ds.steps.Families(top=3, variants=1)).to_dict()["steps"][4]
     assert record == {"step": "keep", "name": "Families", "params": {"top": 3, "variants": 1}}
 
 
@@ -191,7 +192,7 @@ def test_the_families_step_hands_back_its_top_and_a_margin(batch):
     # same ones whether a batch holds one subset or all of them.
     mom = frame_space(10)
     Holding.handed = []
-    ds.engine.naive(keep=Holding(), batch=batch)(mom, k=(1, 3), top=2, variants=1)
+    ds.engine.naive(keep_step=Holding(), batch=batch)(mom, k=(1, 3), top=2, variants=1)
     (handed,) = Holding.handed
     series = [t.series for t in mom.terms]
     rows = sorted(tuple(r) for arr in handed for r in arr.tolist())
@@ -233,13 +234,13 @@ def test_the_context_carries_top_and_variants():
         seen.append((ctx.top, ctx.variants))
         return np.ones(len(batch.idx), dtype=bool)
 
-    ds.engine.naive(filter=spy)(frame_space(2), k=1, top=7, variants=2)
+    ds.engine.naive(filter_step=spy)(frame_space(2), k=1, top=7, variants=2)
     assert set(seen) == {(7, 2)}
 
 
 def test_a_ranking_from_a_keep_step_without_families_has_none():
     mom = frame_space(3)
-    ranking = ds.engine.naive(keep=ds.steps.TopN())(mom, k=(1, 2), top=3)
+    ranking = ds.engine.naive(keep_step=ds.steps.TopN())(mom, k=(1, 2), top=3)
     assert ranking.family is None
     with pytest.raises(ValueError, match="famil"):
         ranking.leaders()
@@ -282,3 +283,14 @@ def test_two_family_keys_are_equal_exactly_when_their_sets_of_series_are(m):
     for i in range(len(idx)):
         same = (keys == keys[i]).all(axis=1)
         assert same.tolist() == [s == sets[i] for s in sets]
+
+
+@pytest.mark.parametrize("m", [1, 64, 65, 129])
+def test_issue_58_no_row_gives_no_family_key(m):
+    # An empty batch has keys of shape (0, words), one word per 64 series, as a
+    # non-empty one does; the multi-word case had a branch of its own.
+    from dazsubset._steps import _family_keys
+
+    base = np.repeat(np.arange(m), 2)
+    keys = _family_keys(base, np.empty((0, 3), dtype=np.intp))
+    assert keys.shape == (0, max(1, (m + 63) // 64)) and keys.dtype == np.uint64

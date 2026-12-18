@@ -339,8 +339,8 @@ sign rules would then act on noise; the pivot test refuses it. The naive
 engine applies the same test through a batched Cholesky, never `solve`
 on an untested matrix.
 
-The same pivot is the VIF of the added term, `1/d_j`, so `max_vif(v)`
-prunes a prefix with `d_j < 1/v` and checks the other terms' VIFs at the
+The same pivot is the VIF of the added term, `1/d_j`, so `max_vif(value)`
+prunes a prefix with `d_j < 1/value` and checks the other terms' VIFs at the
 leaf. `max_abs_corr` reads the candidates' partial correlations given
 the constant and the fixed terms, `G_ij / √(G_ii G_jj)` on the search
 sample, which is G / n only when there are no fixed terms; it is
@@ -511,7 +511,7 @@ class Ridge(ds.steps.Fit):                        # a subclass
         beta = np.linalg.solve(Gs, cs[..., None])[..., 0]
         return ds.Fitted(beta=beta, rss=ctx.s - np.einsum("bk,bk->b", beta, cs))
 
-engine = ds.engine.naive(fit=Ridge(0.1), score=tag_penalty)
+engine = ds.engine.naive(fit_step=Ridge(0.1), score_step=tag_penalty)
 res = ds.search(space, df, k=(2, 4), rules=rules, engine=engine)
 ```
 
@@ -546,8 +546,10 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   and `ds.engine.Ranking`; the base classes, the defaults, `Batch` and
   `Context` in `ds.steps`; `ds.Fitted` at the top. Reason: a step's
   author imports one module for the protocol.
-- **The engine.** `ds.engine.naive(enumerate=, filter=, fit=, score=,
-  keep=, batch=500_000)` gives a `NaiveEngine`, called as
+- **The engine.** `ds.engine.naive(enumerate_step=, filter_step=,
+  fit_step=, score_step=, keep_step=, batch=500_000)` (renamed
+  2026-12-18, D41: `enumerate=`, `filter=`, `fit=`, `score=` and `keep=`
+  until then) gives a `NaiveEngine`, called as
   `engine(mom, k, top=50, seed=0, allow_large=False)` (with `rules=`
   since Stage 4 and `variants=3` since Stage 5): `k` a size or a
   pair (lo, hi), both included, sizes from 1; it returns a `Ranking`
@@ -607,8 +609,9 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   (#47, D38): a callable bound to values adds `state`, the SHA-256 of
   those values as JSON data; a `functools.partial` is named and hashed
   after the function it wraps.
-- **The compiled engine in 0.1.** `engine="compiled"` is a `ValueError`
-  saying it is 0.3's; given a custom step (a custom engine step, or a
+- **The compiled engine in 0.1.** `engine="compiled"` is a
+  `NotImplementedError` saying it is 0.3's (a `ValueError` until
+  2026-12-18, D44); given a custom step (a custom engine step, or a
   `ds.custom` rule), the error names it by
   `module:qualname`. The private `dazsubset._engine.resolve` holds this
   for `ds.search` (Stage 7).
@@ -683,8 +686,11 @@ Settled 2026-12-17 (Stage 3):
 - **Who counts.** The engine asks its enumerate step for
   `count(ctx)` for each size before the first batch, and refuses when
   the sum is above 1e9 and `allow_large` is False, naming the count. A
-  custom enumeration without `count` is not counted, so not refused.
-  `Combinations` counts from the series' sizes alone: C(p, k), or under
+  custom enumeration without `count` is not counted; amended 2026-12-18
+  (#52, D42), it is refused unless `allow_large`, as a count above the
+  limit is, and so is, before any size is enumerated, a size with no
+  residual or a search of which the structural rules admit no subset at
+  any size. `Combinations` counts from the series' sizes alone: C(p, k), or under
   `one_per_base` the k-th elementary symmetric sum of the sizes, as
   exact integers. The limit is inclusive: exactly 1e9 subsets run.
 - **`one_per_base`** was a parameter of `ds.steps.Combinations` until
@@ -754,7 +760,7 @@ space = ds.Candidates(
   as `dazflow`'s (`build.py:505` to `513`); significance is a separate
   rule. A level term in a model of a differenced target (an
   error-correction term) can expect the opposite sign:
-  `ds.sign(series, sign, chain=...)` overrides one form.
+  `ds.sign(series, value, chain=...)` overrides one form.
 - **Term names** are `dazmodel`'s equation form, `growth(hpi, lag=4)[t-2]`,
   with defaults left out and `const` for the constant (dazmodel §9,
   `Model.equation`). Names are hashed into model ids, so the same
@@ -801,10 +807,10 @@ Settled 2026-12-17 (Stage 1), where this section left the API open:
 | `require(term)` | `diff(unemployment, lag=1)[t]` itself | Enumeration (always in the prefix) |
 | `exclude(series or term)` | Drop a series with a known break | Candidate generation |
 | `one_per_base()` | At most one term of each series | Enumeration (§6.4) |
-| `at_least(m, tag= or of=)` | At least one rates term | Prefix pruning and final check |
-| `at_most(m, tag= or of=)` | At most 2 housing terms; `at_most(1, of=["gdp", "gdi"])` excludes the pair | Prefix pruning |
-| `max_abs_corr(r)` | No two terms with abs(corr) > 0.8 | Prefix pruning (partial correlation given the fixed terms, §5.3) |
-| `max_vif(v)` | No term with a VIF above 5 | Prefix pruning (pivot) and leaf (§5.3) |
+| `at_least(value, tag= or of=)` | At least one rates term | Prefix pruning and final check |
+| `at_most(value, tag= or of=)` | At most 2 housing terms; `at_most(1, of=["gdp", "gdi"])` excludes the pair | Prefix pruning |
+| `max_abs_corr(value)` | No two terms with abs(corr) > 0.8 | Prefix pruning (partial correlation given the fixed terms, §5.3) |
+| `max_vif(value)` | No term with a VIF above 5 | Prefix pruning (pivot) and leaf (§5.3) |
 | Signs (§7.1) | Unemployment coefficient > 0 for default rates | Leaf |
 | `max_p(0.05)` (0.2) | Every searched term significant: two-sided normal p from the HAC covariance, as `dazflow` gates (`build.py:146`, `484`) | Finalists (§8.2) |
 | `sign_stable(window=)` (0.2) | Sign unchanged in rolling or expanding windows | Finalists (§8.2) |
@@ -876,22 +882,28 @@ Settled 2026-12-17 (Stage 4), where this section left the API open:
   series whose every term is excluded, two required terms of one series
   under `one_per_base`, a rule given twice, two `max_abs_corr` or two
   `max_vif`, and two `sign` rules for one series and form. A quota no
-  model meets admits nothing; it is not an error.
-- **Limits.** `max_abs_corr(r)`, r from 0 to 1, rejects a pair above r:
-  a correlation of exactly r passes. `max_vif(v)`, v of 1 or more and
-  finite, rejects a term whose VIF, `n (G_SS⁻¹)_jj`, is above v
-  (statsmodels' `variance_inflation_factor` in the design `[1, F,
-  X_S]`): a VIF of exactly v passes, as §5.3's `d_j < 1/v` prunes.
-  Quotas take integers from 0. Reason: §7.2's examples read "above".
+  model meets admits nothing; it is not an error, unless no size of the
+  search then has a subset, which the engine refuses (D42).
+- **Limits.** `max_abs_corr(value)`, from 0 to 1, rejects a pair above
+  it: a correlation of exactly `value` passes. `max_vif(value)`, 1 or
+  more and finite, rejects a term whose VIF, `n (G_SS⁻¹)_jj`, is above
+  it (statsmodels' `variance_inflation_factor` in the design `[1, F,
+  X_S]`): a VIF of exactly `value` passes, as §5.3's `d_j < 1/value`
+  prunes. Quotas take integers from 0. Reason: §7.2's examples read
+  "above". Amended 2026-12-18 (#55, D43): the VIF of a model's only term
+  with no fixed terms is exactly 1, so `max_vif(1)` admits every
+  one-term model the pivot test does. Amended 2026-12-18 (#61, D41): the
+  constructors' parameter is `value`, as `to_dict()` writes it (`m`, `r`
+  and `v` until then).
 - **Signs.** The declaration's signs (§7.1) hold in every search; a
-  `sign(series, s)` rule overrides the series and `sign(series, s,
-  chain=)` one form of it, the form's override winning whatever the
+  `sign(series, value)` rule overrides the series and `sign(series,
+  value, chain=)` one form of it, the form's override winning whatever the
   order. A sign is checked as `estimate × sign > 0` on the OLS fit from
   the moments, the fit the file writes (§10.1), whatever the fit step.
   "May enter the model more than once" is read exactly: the most terms
   of the series one model can hold (its required terms, plus its
   searchable ones up to the largest k, at most one under
-  `one_per_base`, at most m under an `at_most(m)` that counts it) is two
+  `one_per_base`, at most `value` under an `at_most(value)` that counts it) is two
   or more; such a sign is refused, naming the series.
 - **The order of rejection** is fixed, not the order given: the
   structural rules define what is admitted; then `max_abs_corr`, the
@@ -1583,10 +1595,16 @@ Settled 2026-12-17 (Stage 7), D33, where this section left the API open:
   engine's own score step, EBIC with γ 0.5 for `"naive"`; `"ebic"`,
   `"bic"`, `ds.ebic(gamma=)` and `ds.bic()` replace it; any other value
   is refused, and so is `rank` with an engine given its own score step,
-  as §6.3's `ds.engine.naive(fit=..., score=...)` is. `maxlags` is the
+  as §6.3's `ds.engine.naive(fit_step=..., score_step=...)` is. `maxlags` is the
   refits' HAC lags (§10.1). The `ds.custom` rules reach the choice of
   engine, so `engine="compiled"` names one (§6.3); the search is
   replayable only when neither a step nor a rule is custom.
+  Amended 2026-12-18: `engine=` keeps its name, the engine's steps are
+  `ds.engine.naive(enumerate_step=, ..., keep_step=)`, the rules'
+  constructors take `value`, and the lower-level calls take `mom` (D41);
+  an uncounted size needs `allow_large`, and a size without residual or a
+  search with no subset is refused before the first batch (D42);
+  `engine="compiled"` is a `NotImplementedError` (D44).
 - **The finalists** are the best members of the kept families (§8.2),
   refitted by `ds.finalists`; under a keep step without families, the
   first `top` of the list.
@@ -2046,6 +2064,53 @@ Each decision has its date and, where it came from the review of
   coefficients the parity check will meet, and a family without a
   finalist is the honest answer; the next member is not promoted, since
   it was not the family's best.
+
+- **D41 (2026-12-18, #61), the public parameters are renamed before
+  0.1.0:** `ds.engine.naive` takes `enumerate_step=`, `filter_step=`,
+  `fit_step=`, `score_step=` and `keep_step=`, the step's kind and
+  `_step`, one scheme for the five; `ds.at_least`, `ds.at_most`,
+  `ds.max_abs_corr` and `ds.max_vif` take `value`, the key their
+  `to_dict()` writes; `ds.sign(series, value)`; `NaiveEngine.__call__`,
+  `ds.finalists` and `ds.rules.ruleset` take `mom`, the spelling of §12.
+  `ds.search`'s `engine=` stays: it is keyword-only, shadows no name in
+  its scope, and is the word every page of the design and the guide uses
+  (§12). No shim: nothing is released. The serialised forms do not
+  change (`set.search.steps` records each step by its kind, a rule by
+  its `to_dict()`), so no search id or set id moves. `enumerate` and
+  `filter` shadowed builtins, `sign` its own function, and `m`, `r`, `v`
+  differed from the records; renaming after 0.1.0 would need a
+  deprecation.
+- **D42 (2026-12-18, #52), what the engine checks before the first
+  batch:** a size the enumerate step cannot count (no `count(ctx)`) is
+  refused unless `allow_large`, as a count above `LIMIT` is; every
+  size's K = terms (required ones included) + 1 + f must be below n,
+  whatever the score step; and a search of which the structural rules
+  admit no subset at any size (k above the terms left to choose from, a
+  quota or `exclude` that empties it) is a `ValueError` naming the sizes
+  and the terms left. A range with some empty sizes runs, their
+  attrition `admitted` 0. Reason: an uncounted step escaped the limit; a
+  size without residual failed after the smaller sizes had run, or, with
+  the RSS score, at the refit after the whole search; and an empty
+  search returned 0 finalists, which `save` then refused. Refusing, not
+  warning, since warnings are errors in this package's tests and in
+  many users' too, and an empty search is no result.
+- **D43 (2026-12-18, #55), one term's VIF:** the VIF of a model's only
+  term, with no fixed terms, is exactly 1, as `1/(1 − R²)` on the
+  constant alone is; `n (G_SS⁻¹)_jj` gave it to rounding either side, so
+  `max_vif(1)` rejected some one-term models against "a VIF equal to
+  `value` passes" (§7.2). With fixed or required terms the VIF is
+  computed as before.
+- **D44 (2026-12-18, #63), the compiled engine in 0.1:**
+  `engine="compiled"` is a `NotImplementedError`, so a caller can tell
+  "not yet" from a malformed engine's `ValueError`; with a custom step or
+  rule it stays a `ValueError` naming it, since custom steps never run
+  in the compiled engine (§6.3).
+- **D45 (2026-12-18, #54), read-only results:** a `BoundCandidates`
+  (`Moments.bound`) refuses setting or deleting an attribute, its
+  columns being copies already; `Finalist.to_statsmodels()` returns a
+  deep copy on each call. Reason: assigning `mom.bound.terms` corrupted
+  every later fit and refit, and changing the returned statsmodels
+  results changed what `compare()` showed later.
 
 ## 16. Roadmap
 

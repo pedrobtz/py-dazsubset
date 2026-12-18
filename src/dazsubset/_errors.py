@@ -1,5 +1,7 @@
 """The errors `dazsubset` raises on purpose."""
 
+from __future__ import annotations
+
 __all__ = ["CandidatesError", "RefitError", "RuleError"]
 
 

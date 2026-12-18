@@ -29,12 +29,14 @@ from dazsubset._fit import TOL, BatchFit, SubsetFit, check_tol, cholesky, invers
 from dazsubset._space import Term, constant
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from dazsubset._space import BoundCandidates, Sample
 
 __all__ = ["Moments", "moments"]
 
 
-def moments(space: Candidates, df: Any, *, tol: float = TOL) -> Moments:
+def moments(space: Candidates, df: pd.DataFrame, *, tol: float = TOL) -> Moments:
     """The block moments of a declaration's columns on its common sample (design §5.1).
 
     Parameters
@@ -51,6 +53,8 @@ def moments(space: Candidates, df: Any, *, tol: float = TOL) -> Moments:
     Returns
     -------
     Moments
+        The block moments of ``[1, F, X, y]`` on the declaration's common sample,
+        standardised, with the bound declaration as `Moments.bound`.
 
     Raises
     ------
@@ -325,6 +329,13 @@ class Moments:
         -------
         numpy.ndarray
             Shape (f + p + 2, f + p + 2).
+
+        Raises
+        ------
+        TypeError
+            A block that is not an integer.
+        ValueError
+            A block that is not a position in the sample.
         """
         N = self._all.shape[0]
         if isinstance(b, bool) or not isinstance(b, numbers.Integral):
@@ -367,6 +378,7 @@ class Moments:
         Returns
         -------
         Moments
+            The moments of those blocks alone, centred on their own rows.
 
         Raises
         ------
@@ -434,6 +446,13 @@ class Moments:
         SubsetFit
             On the caller's scale; refused (``ok`` False, estimates NaN) when a
             pivot is below `tol`.
+
+        Raises
+        ------
+        TypeError
+            A subset that is not a sequence of positions or names.
+        ValueError
+            A term that is not a candidate's, or a term given twice.
         """
         if isinstance(subset, np.ndarray) and subset.ndim == 1:
             subset = subset.tolist()
@@ -480,6 +499,14 @@ class Moments:
         -------
         BatchFit
             On the caller's scale; the rows with a pivot below `tol` refused.
+
+        Raises
+        ------
+        TypeError
+            Positions that are not integers.
+        ValueError
+            An array that is not 2-D, a position that is not a candidate's, or a row
+            holding a term twice.
         """
         arr = np.asarray(idx)
         if arr.ndim != 2:

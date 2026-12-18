@@ -19,11 +19,12 @@ against the frame through the target chain and `to_statsmodels` gives back.
 
 from __future__ import annotations
 
+import copy
 import math
 import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import dazmodel as dm
 import numpy as np
@@ -33,6 +34,11 @@ from dazsubset import _criteria, _rules
 from dazsubset._engine import Ranking
 from dazsubset._errors import RefitError
 from dazsubset._moments import Moments
+
+if TYPE_CHECKING:
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+    from dazsubset._rules import Rule
 
 __all__ = [
     "INFERENCE",
@@ -205,15 +211,21 @@ class Finalist:
     _result: Any = field(repr=False)
     _model: dm.Model = field(repr=False)
 
-    def to_statsmodels(self) -> Any:
+    def to_statsmodels(self) -> RegressionResultsWrapper:
         """The refit: statsmodels' OLS results with HAC errors, on the common sample.
 
         The design matrix is ``const``, the fixed terms and the finalist's terms, named
         as the search names them and indexed by the sample's periods. Its
         ``cov_params()`` is statsmodels' made symmetric, ``(C + C')/2``, the matrix
-        the file holds (design §10.1, D35). The same object is returned on each call.
+        the file holds (design §10.1, D35).
+
+        Returns
+        -------
+        statsmodels.regression.linear_model.RegressionResultsWrapper
+            A deep copy on each call (#54), so changing it changes neither the
+            finalist nor what `ds.SearchResult.compare` shows.
         """
-        return self._result
+        return copy.deepcopy(self._result)
 
     def to_dazmodel(
         self, name: str | None = None, *, provenance: Mapping[str, Any] | None = None
@@ -236,6 +248,13 @@ class Finalist:
             ``inputs.<series>.expected_sign`` for each candidate series it holds,
             ``fit.score`` and ``provenance.producer`` and ``inference``
             (``"post_selection_naive"``).
+
+        Raises
+        ------
+        TypeError
+            A `provenance` that is not a mapping.
+        ValueError
+            A `provenance` key that is `dazsubset`'s to write (``producer``, ``inference``).
         """
         if name is None and provenance is None:
             return self._model
@@ -261,18 +280,18 @@ class Finalist:
 
 
 def finalists(
-    moments: Moments,
+    mom: Moments,
     df: pd.DataFrame,
     ranking: Ranking,
     *,
-    rules: Any = None,
+    rules: Sequence[Rule] | None = None,
     maxlags: int | None = None,
 ) -> tuple[Finalist, ...]:
     """Refit each entry of a ranking with statsmodels and export it (design §10.1).
 
     Parameters
     ----------
-    moments : Moments
+    mom : Moments
         The moments the ranking was searched on (`ds.moments(space, df)`).
     df : pandas.DataFrame
         The frame they were bound from, in levels: `dm.from_statsmodels` rebuilds
@@ -304,25 +323,26 @@ def finalists(
     dazmodel.ValidationError, dazmodel.InputError
         A frame that does not reproduce the bound columns, from
         `dm.from_statsmodels`.
+    TypeError
+        A `mom` that is not `ds.Moments`, a `ranking` that is not a `Ranking`, a
+        `df` that is not a DataFrame, or a `maxlags` that is not an integer.
     """
-    if not isinstance(moments, Moments):
-        raise TypeError(
-            f"finalists refits from ds.Moments (ds.moments(space, df)), not {moments!r}"
-        )
+    if not isinstance(mom, Moments):
+        raise TypeError(f"finalists refits from ds.Moments (ds.moments(space, df)), not {mom!r}")
     if not isinstance(ranking, Ranking):
         raise TypeError(f"finalists refits the entries of a Ranking (an engine's), not {ranking!r}")
     if not isinstance(df, pd.DataFrame):
         raise TypeError(
             f"df is the pandas DataFrame the moments were bound from, not {type(df).__name__}"
         )
-    done, failed = refits(moments, df, ranking, rules=rules, maxlags=maxlags)
+    done, failed = refits(mom, df, ranking, rules=rules, maxlags=maxlags)
     if failed:
         raise failed[0]
     return done
 
 
 def refits(
-    moments: Moments,
+    mom: Moments,
     df: pd.DataFrame,
     ranking: Ranking,
     *,
@@ -334,9 +354,9 @@ def refits(
     The finalists are ranked 1, 2, ... in the ranking's order among those whose refit
     passed; each failure is the `RefitError` of an entry, in the ranking's order.
     """
-    bound = moments.bound
-    lags = _maxlags(maxlags, moments.n)
-    names = [t.name for t in moments.terms]
+    bound = mom.bound
+    lags = _maxlags(maxlags, mom.n)
+    names = [t.name for t in mom.terms]
     for i, idx in enumerate(ranking.idx):
         if any(not 0 <= j < len(names) for j in idx) or tuple(names[j] for j in idx) != tuple(
             ranking.terms[i]
@@ -346,16 +366,16 @@ def refits(
                 f"[{', '.join(ranking.terms[i])}], is not a subset of their terms"
             )
     sizes = sorted({int(k) for k in ranking.k})
-    sign = _rules.ruleset(rules, moments, sizes).sign
+    sign = _rules.ruleset(rules, mom, sizes).sign
     y, F, X = bound.y, bound.F, bound.X
     target = {"series": bound.target.series, "chain": [dict(o) for o in bound.target.chain]}
     out: list[Finalist] = []
     failed: list[RefitError] = []
     for i, idx in enumerate(ranking.idx):
-        _criteria.parameters(len(idx), moments)
+        _criteria.parameters(len(idx), mom)
         terms = tuple(ranking.terms[i])
-        stage1 = stage1_rss(moments, idx)  # the fit again: tests move this one alone
-        rounding = rounding_scale(moments, stage1_fit(moments, idx))
+        stage1 = stage1_rss(mom, idx)  # the fit again: tests move this one alone
+        rounding = rounding_scale(mom, stage1_fit(mom, idx))
         result = _ols(y, F, X.iloc[:, list(idx)], lags)
         rank = len(out) + 1
         try:

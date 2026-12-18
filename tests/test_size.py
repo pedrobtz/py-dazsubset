@@ -38,7 +38,7 @@ def enumerated(mom, k, one_per_base, batch):
         seen.append(batch_.idx.copy())
         return np.ones(len(batch_.idx), dtype=bool)
 
-    engine = ds.engine.naive(filter=spy, batch=batch)
+    engine = ds.engine.naive(filter_step=spy, batch=batch)
     ranking = engine(mom, k=k, rules=[ds.one_per_base()] if one_per_base else [], top=1)
     rows = np.concatenate(seen) if seen else np.empty((0, k), dtype=int)
     return rows, ranking, [len(r) for r in seen]
@@ -87,7 +87,8 @@ def test_the_engine_counts_each_size_from_the_series(one_per_base):
 
 def test_a_custom_enumeration_has_no_count():
     mom = ds.moments(space_of_groups([2, 2]), frame(1, ["y", "s0", "s1"], n=20))
-    ranking = ds.engine.naive(enumerate=lambda ctx: iter([np.array([[0]])]))(mom, k=1, top=1)
+    engine = ds.engine.naive(enumerate_step=lambda ctx: iter([np.array([[0]])]))
+    ranking = engine(mom, k=1, top=1, allow_large=True)  # refused without it (#52)
     assert dict(ranking.counts) == {1: None}
 
 
@@ -104,12 +105,16 @@ def test_combinations_enumerates_every_subset_once(sizes, k, one_per_base, batch
     names = [f"s{i}" for i in range(len(sizes))]
     mom = ds.moments(space_of_groups(sizes), frame(1, ["y", *names], n=max(sizes) + 12))
     series = [t.series for t in mom.terms]
-    rows, ranking, lengths = enumerated(mom, k, one_per_base, batch)
     expected = {
         c
         for c in itertools.combinations(range(mom.p), k)
         if not one_per_base or len({series[j] for j in c}) == k
     }
+    if not expected:  # no subset of size k: refused before the first batch (#52)
+        with pytest.raises(ValueError, match=f"admit no subset of size {k}"):
+            enumerated(mom, k, one_per_base, batch)
+        return
+    rows, ranking, lengths = enumerated(mom, k, one_per_base, batch)
     got = [tuple(r) for r in rows.tolist()]
     assert len(got) == len(set(got)), "a subset enumerated twice"
     assert set(got) == expected
@@ -179,7 +184,7 @@ def test_the_engine_refuses_a_space_above_the_limit_before_enumerating(monkeypat
             calls.append(ctx.k)
             yield from super().__call__(ctx)
 
-    engine = ds.engine.naive(enumerate=Spy())
+    engine = ds.engine.naive(enumerate_step=Spy())
     if refused:
         with pytest.raises(ValueError, match=r"56 subsets.*limit of 55.*allow_large=True"):
             engine(mom, k=(1, 4), top=1)
@@ -217,3 +222,105 @@ def test_the_refusal_counts_the_subsets_the_structural_rules_admit(monkeypatch, 
     else:
         ranking = engine(mom, k=(1, 4), rules=rules, top=1)
     assert dict(ranking.counts) == by_size
+
+
+# --- what is checked before the first batch (#52) ----------------------------------------
+
+
+class Spy(ds.steps.Combinations):
+    """Combinations, recording each size it is asked to enumerate."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, ctx):
+        self.calls.append(ctx.k)
+        yield from super().__call__(ctx)
+
+
+class Uncounted(Spy):
+    count = None
+
+
+def six_terms(n=20):
+    return ds.moments(space_of_groups([2, 2, 1, 1]), frame(1, ["y", "s0", "s1", "s2", "s3"], n=n))
+
+
+def test_issue_52_a_size_the_step_cannot_count_needs_allow_large():
+    # Unknown is not small: a step without count(ctx) could enumerate any number.
+    with pytest.raises(ValueError, match=r"cannot count the subsets of size 2.*allow_large=True"):
+        _engine.check_size({1: 6, 2: None}, allow_large=False)
+    _engine.check_size({1: 6, 2: None}, allow_large=True)
+    step = Uncounted()
+    engine = ds.engine.naive(enumerate_step=step)
+    mom = six_terms()
+    with pytest.raises(ValueError, match=r"test_size:Uncounted cannot count the subsets of size 1"):
+        engine(mom, k=(1, 2), top=1)
+    assert step.calls == []
+    ranking = engine(mom, k=(1, 2), top=1, allow_large=True)
+    assert step.calls == [1, 2] and dict(ranking.counts) == {1: None, 2: None}
+
+
+@pytest.mark.parametrize("score", [ds.steps.RSS(), ds.bic()])
+def test_issue_52_every_size_leaves_a_residual_before_the_first_batch(score):
+    # n = 6 rows (7 periods less one to the lags): k = 4 is K = 5 coefficients, k = 5 is K = 6 = n, no residual. Size 5
+    # is refused before size 1 is enumerated, whatever the score.
+    mom = six_terms(n=7)
+    assert mom.n == 6 and mom.f == 0
+    step = Spy()
+    engine = ds.engine.naive(enumerate_step=step, score_step=score, keep_step=ds.steps.TopN())
+    with pytest.raises(ValueError, match=r"n = 6 rows and K = 6 coefficients \(5 terms"):
+        engine(mom, k=(1, 5), top=1)
+    assert step.calls == []
+    assert len(engine(mom, k=(1, 4), top=1)) > 0 and step.calls == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize(
+    ("k", "rules", "free", "span"),
+    [
+        (7, [], 6, "size 7"),
+        ((7, 9), [], 6, "sizes 7 to 9"),
+        (6, [ds.require("s2[t]")], 5, "size 6"),
+        (5, [ds.exclude("s0")], 4, "size 5"),
+        ((1, 2), [ds.at_least(2, of=["s2"])], 6, "sizes 1 to 2"),
+    ],
+)
+def test_issue_52_a_search_of_no_subset_at_any_size_is_refused(k, rules, free, span):
+    # Six candidate terms; a required or excluded one is not chosen. A size above what
+    # is left, or one the quota empties (s2 has one term), has no subset at all, and a
+    # search of nothing is refused rather than run to 0 finalists.
+    mom = six_terms(n=40)
+    with pytest.raises(
+        ValueError, match=rf"admit no subset of {span} .* leave {free} of the 6 candidate terms"
+    ):
+        ds.engine.naive()(mom, k=k, rules=rules, top=1)
+
+
+def test_issue_52_a_range_with_some_empty_sizes_runs():
+    # One size with subsets is enough; the empty ones count 0 in the attrition.
+    mom = six_terms()
+    ranking = ds.engine.naive()(mom, k=(1, 2), rules=[ds.at_least(2, of=["s0"])], top=1)
+    assert dict(ranking.counts) == {1: 0, 2: 1}
+    assert ranking.attrition[1].admitted == 0
+    ranking = ds.engine.naive()(mom, k=(5, 7), top=1)
+    assert dict(ranking.counts) == {5: 6, 6: 1, 7: 0}
+
+
+def test_issue_52_search_refuses_a_size_above_the_terms_before_refitting():
+    # The behaviour pass's case: k above the number of terms gave 0 finalists, which
+    # save then refused.
+    df = frame(1, ["y", "s0", "s1", "s2", "s3"], n=20)
+    with pytest.raises(ValueError, match=r"admit no subset of size 7"):
+        ds.search(space_of_groups([2, 2, 1, 1]), df, 7)
+
+
+def test_issue_58_combinations_yields_nothing_when_no_term_is_searchable():
+    # The engine refuses such a search before the first batch (#52); a custom step
+    # that calls Combinations directly on its context still gets no rows.
+    from dazsubset import _rules
+
+    mom = six_terms()
+    rules = _rules.ruleset([ds.exclude(s) for s in ("s0", "s1", "s2", "s3")], mom, (1,))
+    (ctx,) = _engine.make_contexts(mom, (1,), rules, top=1, variants=1, seed=0, batch=10)
+    assert list(ds.steps.Combinations()(ctx)) == []
+    assert ds.steps.Combinations().count(ctx) == 0

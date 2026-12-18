@@ -54,9 +54,9 @@ def tolerance(mom, model=None) -> float:
     return max(1e-10, 10 * float(np.linalg.cond(A.T @ A)) * EPS)
 
 
-def every(mom, rules=(), k=(1, 3), score=None, **kw):
-    """Every scored subset, ranked by `score` (default EBIC), with TopN keeping them all."""
-    engine = ds.engine.naive(score=score, keep=ds.steps.TopN(), **kw)
+def every(mom, rules=(), k=(1, 3), score_step=None, **kw):
+    """Every scored subset, ranked by `score_step` (default EBIC), with TopN keeping them all."""
+    engine = ds.engine.naive(score_step=score_step, keep_step=ds.steps.TopN(), **kw)
     return engine(mom, k=k, rules=list(rules), top=ALL)
 
 
@@ -79,7 +79,7 @@ def test_aic_and_bic_of_every_subset_equal_statsmodels(seed, n, p, f, required):
     mom = arrays(seed, n, p, f)
     space = rulebrute.Space.of(mom)
     rules = [ds.require("x0[t]")] if required and p > 1 else []  # a term: in every model
-    ranking = every(mom, rules, k=(1, min(3, p - len(rules))), score=ds.bic())
+    ranking = every(mom, rules, k=(1, min(3, p - len(rules))), score_step=ds.bic())
     tol = n * tolerance(mom)
     assert len(ranking) > 0
     if rules:
@@ -98,7 +98,7 @@ def test_aic_and_bic_count_the_constant_the_fixed_and_the_required_terms():
     # K = k + 1 + f with the required term in the model: statsmodels' df_model + 1.
     mom = arrays(5, 30, 4, 2)
     space = rulebrute.Space.of(mom)
-    ranking = every(mom, [ds.require("x3[t]")], k=2, score=ds.bic())
+    ranking = every(mom, [ds.require("x3[t]")], k=2, score_step=ds.bic())
     assert len(ranking) == 3 and set(ranking.k.tolist()) == {2}
     for i, model in enumerate(ranking.idx):
         res = statsmodels_fit(space, model)
@@ -120,6 +120,10 @@ def test_tau_k_is_the_brute_force_count_under_the_structural_rules(seed, rules, 
     try:
         ranking = ds.engine.naive()(mom, k=(1, 3), rules=[*rules, *extra], top=1)
     except ds.RuleError:
+        return
+    except ValueError as err:  # nothing admitted at any size is refused (#52)
+        assert "admit no subset" in str(err)
+        assert all(tau(space, data, k) == 0 for k in (1, 2, 3))
         return
     for k in (1, 2, 3):
         assert ranking.tau[k] == tau(space, data, k), f"k={k}"
@@ -155,7 +159,7 @@ def test_ebic_is_statsmodels_bic_plus_2_gamma_log_tau_k(seed, gamma, one_per_bas
     )
     data = [r.to_dict() for r in rules]
     try:
-        ranking = every(mom, rules, k=(1, 3), score=ds.ebic(gamma=gamma))
+        ranking = every(mom, rules, k=(1, 3), score_step=ds.ebic(gamma=gamma))
     except ds.RuleError:
         return
     for i, (model, k) in enumerate(zip(ranking.idx, ranking.k.tolist(), strict=True)):
@@ -170,7 +174,7 @@ def test_ebic_is_statsmodels_bic_plus_2_gamma_log_tau_k(seed, gamma, one_per_bas
 def test_the_default_score_is_ebic_with_gamma_one_half():
     mom = frame_space(3)
     default = every(mom, [ds.one_per_base()], k=(1, 2))
-    explicit = every(mom, [ds.one_per_base()], k=(1, 2), score=ds.ebic(gamma=0.5))
+    explicit = every(mom, [ds.one_per_base()], k=(1, 2), score_step=ds.ebic(gamma=0.5))
     assert default.idx == explicit.idx
     np.testing.assert_array_equal(default.score, explicit.score)
     assert type(ds.engine.naive().steps["score"]) is ds.steps.EBIC
@@ -181,8 +185,8 @@ def test_the_default_score_is_ebic_with_gamma_one_half():
 def test_gamma_0_gives_bic(one_per_base):
     mom = frame_space(8, fixed=True)
     rules = [ds.one_per_base()] if one_per_base else []
-    bic = every(mom, rules, k=(1, 3), score=ds.bic())
-    ebic = every(mom, rules, k=(1, 3), score=ds.ebic(gamma=0))
+    bic = every(mom, rules, k=(1, 3), score_step=ds.bic())
+    ebic = every(mom, rules, k=(1, 3), score_step=ds.ebic(gamma=0))
     assert ebic.idx == bic.idx
     np.testing.assert_array_equal(ebic.score, bic.score)
     np.testing.assert_array_equal(ebic.bic, bic.bic)
@@ -190,8 +194,8 @@ def test_gamma_0_gives_bic(one_per_base):
 
 def test_gamma_changes_only_comparisons_across_sizes():
     mom = frame_space(2)
-    low = every(mom, [ds.one_per_base()], k=(1, 3), score=ds.ebic(gamma=0.0))
-    high = every(mom, [ds.one_per_base()], k=(1, 3), score=ds.ebic(gamma=1.0))
+    low = every(mom, [ds.one_per_base()], k=(1, 3), score_step=ds.ebic(gamma=0.0))
+    high = every(mom, [ds.one_per_base()], k=(1, 3), score_step=ds.ebic(gamma=1.0))
     for k in (1, 2, 3):
         assert low.by_size(k).idx == high.by_size(k).idx
         shift = 2 * 1.0 * math.log(low.tau[k])
@@ -200,13 +204,13 @@ def test_gamma_changes_only_comparisons_across_sizes():
 
 def test_gamma_is_recorded_with_the_score_step_and_n_and_tau_with_the_ranking():
     mom = frame_space(4)
-    engine = ds.engine.naive(score=ds.ebic(gamma=0.25))
+    engine = ds.engine.naive(score_step=ds.ebic(gamma=0.25))
     assert engine.to_dict()["steps"][3] == {
         "step": "score",
         "name": "EBIC",
         "params": {"gamma": 0.25},
     }
-    assert ds.engine.naive(score=ds.bic()).to_dict()["steps"][3] == {
+    assert ds.engine.naive(score_step=ds.bic()).to_dict()["steps"][3] == {
         "step": "score",
         "name": "BIC",
         "params": {},
@@ -226,13 +230,13 @@ def test_a_criterion_needs_more_rows_than_parameters():
     # n = 14, a constant and three fixed terms: 10 terms leave K = 14 = n, no residual.
     mom = arrays(9, 14, 10, 3)
     with pytest.raises(ValueError, match=r"n = 14.*K = 14") as err:
-        ds.engine.naive(score=ds.bic())(mom, k=10)
+        ds.engine.naive(score_step=ds.bic())(mom, k=10)
     assert str(err.value) == (  # the whole message (mutation testing, Stage 9)
         "a criterion needs more rows than coefficients: n = 14 rows and K = 14 coefficients "
         "(10 terms, the constant and 3 fixed terms) leave no residual (design §8.1); search "
         "smaller sizes"
     )
-    ranking = ds.engine.naive(score=ds.bic())(mom, k=9)  # K = 13 < n: scored
+    ranking = ds.engine.naive(score_step=ds.bic())(mom, k=9)  # K = 13 < n: scored
     assert len(ranking) > 0 and np.isfinite(ranking.score).all()
 
 
@@ -267,7 +271,9 @@ def test_the_reference_rows_do_not_depend_on_the_steps():
     mom = frame_space(6, fixed=True)
     rules = [ds.require("a[t]"), ds.one_per_base()]
     a = ds.engine.naive()(mom, k=1, rules=rules)
-    b = ds.engine.naive(score=ds.steps.RSS(), keep=ds.steps.TopN())(mom, k=(1, 2), rules=rules)
+    b = ds.engine.naive(score_step=ds.steps.RSS(), keep_step=ds.steps.TopN())(
+        mom, k=(1, 2), rules=rules
+    )
     assert a.reference == b.reference
     assert [r.kind for r in a.reference] == ["fixed", "required"]
     assert a.reference[1].terms == ("a[t]",)
