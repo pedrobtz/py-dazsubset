@@ -72,7 +72,7 @@ res
 ```
 
 ```
-<SearchResult sha256:de57f040… of diff(logit(default_rate), lag=1)[t]: 50 finalists, 150 kept, k = 1 to 4>
+<SearchResult sha256:9a5588f9… of diff(logit(default_rate), lag=1)[t]: 50 finalists, 150 kept, k = 1 to 4>
 ```
 
 A long search shows how far it has got with `progress=True`. Ctrl-C

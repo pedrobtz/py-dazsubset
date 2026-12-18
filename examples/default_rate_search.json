@@ -183,7 +183,7 @@
       "provenance": {
         "producer": "dazsubset 0.1.0.dev0",
         "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
-        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "search": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
         "inference": "post_selection_naive"
       },
       "checks": [
@@ -437,7 +437,7 @@
       "provenance": {
         "producer": "dazsubset 0.1.0.dev0",
         "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
-        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "search": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
         "inference": "post_selection_naive"
       },
       "checks": [
@@ -701,7 +701,7 @@
       "provenance": {
         "producer": "dazsubset 0.1.0.dev0",
         "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
-        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "search": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
         "inference": "post_selection_naive"
       },
       "checks": [
@@ -918,13 +918,13 @@
         "llf": 181.49925070117274,
         "r2": 0.7571582096469653,
         "r2_adj": 0.7506535188339376,
-        "scale": 0.002652949676638674,
+        "scale": 0.0026529496766386743,
         "score": -335.62946637600174
       },
       "provenance": {
         "producer": "dazsubset 0.1.0.dev0",
         "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
-        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "search": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
         "inference": "post_selection_naive"
       },
       "checks": [
@@ -1178,7 +1178,7 @@
       "provenance": {
         "producer": "dazsubset 0.1.0.dev0",
         "data": "dazsubset.frame/1:8432bc0b16518ad7157c18f14172c4ce6ae20153def3fdc9961b3beee6720bf8",
-        "search": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+        "search": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
         "inference": "post_selection_naive"
       },
       "checks": [
@@ -1288,7 +1288,7 @@
         }
       },
       "finalists": 27,
-      "id": "sha256:5eda9f333ea5f5a738b9b69e41e3f0c64ffee0a46a354f44b2669f348d7af961",
+      "id": "sha256:51a8bad796d13c06fb812e694c34021d0e0b64b383a68f36600590a9535ba575",
       "inputs": {
         "candidates": {
           "chains": {
@@ -1354,6 +1354,7 @@
           4
         ],
         "maxlags": 4,
+        "method": "exhaustive",
         "null": null,
         "ranking": {
           "top": 50,
@@ -1422,6 +1423,7 @@
         ],
         "tol": 1e-08
       },
+      "method": "exhaustive",
       "n": 116,
       "replayable": true,
       "results": {
@@ -1442,8 +1444,8 @@
       "engine": "naive",
       "evaluated": 74350,
       "platform": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
-      "seconds": 0.12827036797534674,
-      "started": "2026-12-18T09:52:10+00:00",
+      "seconds": 0.12044047500239685,
+      "started": "2026-12-18T12:29:05+00:00",
       "threads": 1,
       "versions": {
         "dazmodel": "0.1.0",

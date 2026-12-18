@@ -642,3 +642,34 @@ def test_issue_58_a_wrong_allow_large_is_refused_before_the_frame_is_bound():
         ds.search(space, df, 1)
     with pytest.raises(TypeError, match="allow_large is True or False"):
         ds.search(space, df, 1, allow_large=1)
+
+
+# --- the method (#61, D46) ---------------------------------------------------------------
+
+
+def test_issue_61_the_method_is_exhaustive_by_default_and_in_set_search():
+    # Oracle: the user's decision of 2026-12-18 (D46): the method names what is searched,
+    # every subset the rules admit; it is recorded in set.search and its inputs.
+    _, _, default = run(14, (1, 2), top=2)
+    _, _, given = run(14, (1, 2), top=2, method="exhaustive")
+    assert default.inputs["method"] == given.inputs["method"] == "exhaustive"
+    assert default.id == given.id
+    same_ranking(default.ranking, given.ranking)
+    search = default.to_modelset().set["search"]
+    assert search["method"] == "exhaustive"
+    assert search["inputs"]["method"] == "exhaustive"
+
+
+@pytest.mark.parametrize("method", ["forward", "Exhaustive", "", None, 1])
+def test_issue_61_a_method_other_than_exhaustive_is_refused(method):
+    with pytest.raises(ValueError, match=r"method is 'exhaustive'.*not"):
+        run(14, 1, top=1, method=method)
+
+
+def test_issue_61_the_method_is_keyword_only_and_checked_before_the_frame_is_bound():
+    space = declaration()
+    df = data(1).drop(columns="a")  # a series of the declaration is missing
+    with pytest.raises(ValueError, match="method is 'exhaustive'"):
+        ds.search(space, df, 1, method="forward")
+    with pytest.raises(TypeError):
+        ds.search(space, data(1), 1, None, None, 50, 3, "exhaustive")

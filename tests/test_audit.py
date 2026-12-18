@@ -37,7 +37,8 @@ TESTS = Path(__file__).parent
 GOLDEN_FINGERPRINT = (
     "dazsubset.frame/1:da33bc9edda6aecf9c607a1f09f225bc0c3edfe2070a8d10dea07425a2604e9d"
 )
-GOLDEN_ID = "sha256:6c095332dea5398ff56b45af48cd5890977f2b104678d5d8cae33a492f3e57ec"
+# Moved on 2026-12-18 by `"method": "exhaustive"` in the inputs (#61, D46).
+GOLDEN_ID = "sha256:6f118fcb450538c2afab2eb6f82f37fb33ce7c4c93e6439c9306f667ebecd9e6"
 
 STEPS = [
     {"step": "enumerate", "name": "Combinations", "params": {}},
@@ -177,6 +178,7 @@ def test_the_search_id_is_the_hash_of_the_inputs_the_file_holds(tmp_path):
     res = ds.search(space, df, (1, 3), rules=rules, top=4, variants=2, seed=9, maxlags=2)
     doc = {
         "format": "dazsubset.search/1",
+        "method": "exhaustive",
         "data": by_hand(df, ["a", "b", "c", "d", "y"]),
         "candidates": space.to_dict(),
         "rules": [r.to_dict() for r in rules],
@@ -562,3 +564,12 @@ def test_issue_47_the_state_covers_what_a_callable_is_bound_to():
         return f
 
     assert state(late()) is not None
+
+
+def test_issue_61_the_method_is_in_the_search_id():
+    # Oracle: design §10.3 and D34, D46: everything that defines the search is hashed.
+    res = ds.search(golden_space(), golden_frame(), (1, 2), top=2)
+    assert res.inputs["method"] == "exhaustive"
+    assert res.id == "sha256:" + sha256(dict(res.inputs))
+    without = {k: v for k, v in res.inputs.items() if k != "method"}
+    assert res.id != "sha256:" + sha256(without)
