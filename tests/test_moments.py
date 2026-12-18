@@ -5,7 +5,7 @@ columns, fitted on the bound declaration's own columns with the target less its 
 (`Oracle`), on the sample's rows or a fold's training rows alone; the standardised
 rows computed with pandas, and the least-squares residuals on the fixed terms for G,
 c and s; the sum of the blocks' moments for a union; the same space with a candidate
-rescaled and shifted (equivalent inputs).
+rescaled and shifted, exactly in floating point (equivalent inputs, `affine`).
 
 Fits from moments solve the normal equations, so their coefficients are accurate to
 about κ ε, κ the condition number of the correlation matrix of the fixed and
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+from fractions import Fraction
 
 import brute
 import numpy as np
@@ -565,6 +566,49 @@ def test_no_einsum_sums_over_an_axis_of_length_0(f, monkeypatch):
 # --- equivalent inputs --------------------------------------------------------------------
 
 
+def affine(x: np.ndarray, a: float, b: float) -> tuple[np.ndarray, float, float, np.ndarray]:
+    """x, a and b snapped so that `a * x + b` is exact in floating point, and that column.
+
+    a keeps 8 significant bits, x and b are rounded to multiples of 2^-16: for
+    |a| in [1e-3, 1e3], |b| < 1024 and |x| < 2^9 the product needs at most 32 bits and
+    the sum at most 44, so neither rounds. Without the snap, a column 8e4 standard
+    deviations from zero is a x + b to within 8.6e-12 of its standard deviation only,
+    a different problem whose exact coefficients are 2.9e-10 away on their natural
+    scale (#75). The exactness is checked in rational arithmetic, not assumed.
+    """
+    m, e = np.frexp(a)
+    a = float(np.ldexp(np.round(np.ldexp(m, 8)), e - 8))
+    x = np.round(x * 2.0**16) / 2.0**16
+    b = round(b * 2**16) / 2**16
+    out = a * x + b
+    assert all(
+        Fraction(v) == Fraction(a) * Fraction(u) + Fraction(b) for u, v in zip(x, out, strict=True)
+    )
+    return x, a, b, out
+
+
+def assert_equivalent(one, two, j, a, b, y, F, X, X2, tol=TOL) -> None:
+    """`two`, the fit after x_j -> a x_j + b, is `one`'s model, each value on its scale."""
+    subset = one.subset
+    expected = one.beta.copy()
+    unit = y.std() / X[:, list(subset)].std(axis=0)
+    if j in subset:
+        pos = subset.index(j)
+        expected[pos] /= a
+        unit[pos] /= abs(a)
+    close(two.beta, expected, unit, tol, "beta")
+    shift = -expected[subset.index(j)] * b if j in subset else 0.0
+    # Compared on the scale of the rescaled model's terms, where the error lives.
+    scale = scale_of_alpha(y, F, X2[:, list(subset)], two.gamma, expected)
+    close(two.alpha, one.alpha + shift, scale, tol, "alpha")
+    close(two.gamma, one.gamma, y.std() / F.std(axis=0), tol, "gamma")
+    close(two.rss, one.rss, 0.0, tol, "rss")
+    close(two.pivot, one.pivot, 1.0, tol, "pivot")
+    ratio = np.where(np.array(subset) == j, a, 1.0)
+    sd = np.sqrt(np.diag(one.cov))
+    close(two.cov * np.outer(ratio, ratio), one.cov, np.outer(sd, sd), tol, "cov")
+
+
 @given(
     seed=st.integers(0, 2**32 - 1),
     j=st.integers(0, 2),
@@ -575,37 +619,50 @@ def test_no_einsum_sums_over_an_axis_of_length_0(f, monkeypatch):
 # A column 14,000 standard deviations from zero: the intercept inherits beta's error
 # times that mean, as statsmodels' does (found by the full profile).
 @example(seed=485, j=2, exponent=-2.0, sign=-1.0, b=257.0)
+# #75: a column 8e4 standard deviations from zero, built as a x + b in floating point,
+# missed the model by 2.94 times the tolerance; the fit from moments matched exact
+# arithmetic on the column it was given to 1e-12, so the rounded column was the error.
+@example(seed=2564, j=0, exponent=-3.0, sign=-1.0, b=256.0)
 def test_rescaling_or_shifting_a_candidate_leaves_the_model_unchanged(seed, j, exponent, sign, b):
     # x_j -> a x_j + b is the same model: beta_j / a, alpha - beta_j b / a, every other
-    # coefficient, the RSS, the pivots and the other terms' covariances unchanged.
-    a = sign * 10.0**exponent
+    # coefficient, the RSS, the pivots and the other terms' covariances unchanged. The
+    # column is built exactly (`affine`), so no rounding of the input enters.
     X, y, F = brute.generate(seed, n=30, p=3, f=1)
+    X2 = X.copy()
+    X[:, j], a, b, X2[:, j] = affine(X[:, j], sign * 10.0**exponent, b)
     before = ds.moments(space_of(1), frame_of(X, y, F))
     assume(kappa(before.bound) <= KAPPA)
-    X2 = X.copy()
-    X2[:, j] = a * X[:, j] + b
     after = ds.moments(space_of(1), frame_of(X2, y, F))
-    sd_y = y.std()
-
     for subset in [(0, 1, 2), (2, 0), (j,), ()]:
-        one, two = before.fit(subset), after.fit(subset)
-        expected = one.beta.copy()
-        unit = sd_y / X[:, list(subset)].std(axis=0)
-        if j in subset:
-            pos = subset.index(j)
-            expected[pos] /= a
-            unit[pos] /= abs(a)
-        close(two.beta, expected, unit, TOL, "beta")
-        shift = -expected[subset.index(j)] * b if j in subset else 0.0
-        # Compared on the scale of the rescaled model's terms, where the error lives.
-        scale = scale_of_alpha(y, F, X2[:, list(subset)], two.gamma, expected)
-        close(two.alpha, one.alpha + shift, scale, TOL, "alpha")
-        close(two.gamma, one.gamma, sd_y / F.std(axis=0), TOL, "gamma")
-        close(two.rss, one.rss, 0.0, TOL, "rss")
-        close(two.pivot, one.pivot, 1.0, TOL, "pivot")
-        ratio = np.where(np.array(subset) == j, a, 1.0)
-        sd = np.sqrt(np.diag(one.cov))
-        close(two.cov * np.outer(ratio, ratio), one.cov, np.outer(sd, sd), TOL, "cov")
+        assert_equivalent(before.fit(subset), after.fit(subset), j, a, b, y, F, X, X2)
+
+
+def test_the_equivalence_fails_a_fit_off_by_more_than_its_tolerance():
+    # #75 made the column exact, leaving the tolerance at 1e-10; a fit off by twice it,
+    # on each value's natural scale, must still fail, and the fit itself pass.
+    X, y, F = brute.generate(2564, n=30, p=3, f=1)
+    X2 = X.copy()
+    X[:, 0], a, b, X2[:, 0] = affine(X[:, 0], -1e-3, 256.0)
+    one = ds.moments(space_of(1), frame_of(X, y, F)).fit((0, 1, 2))
+    two = ds.moments(space_of(1), frame_of(X2, y, F)).fit((0, 1, 2))
+    assert_equivalent(one, two, 0, a, b, y, F, X, X2)
+    off = 2 * TOL
+    beta = two.beta.copy()
+    beta[0] += off * (abs(beta[0]) + y.std() / X2[:, 0].std())
+    cov = two.cov.copy()
+    sd = np.sqrt(np.diag(cov))
+    cov[1, 2] = cov[2, 1] = cov[1, 2] + off * (abs(cov[1, 2]) + sd[1] * sd[2])
+    scale = scale_of_alpha(y, F, X2, two.gamma, two.beta)
+    for what, wrong in [
+        ("beta", {"beta": beta}),
+        ("gamma", {"gamma": two.gamma + off * (np.abs(two.gamma) + y.std() / F.std(axis=0))}),
+        ("alpha", {"alpha": two.alpha + off * (abs(two.alpha) + scale)}),
+        ("rss", {"rss": two.rss * (1 + off)}),
+        ("pivot", {"pivot": two.pivot + off * (np.abs(two.pivot) + 1.0)}),
+        ("cov", {"cov": cov}),
+    ]:
+        with pytest.raises(AssertionError, match=what):
+            assert_equivalent(one, dataclasses.replace(two, **wrong), 0, a, b, y, F, X, X2)
 
 
 # --- the object and its refusals ----------------------------------------------------------
