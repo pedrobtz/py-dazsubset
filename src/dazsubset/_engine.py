@@ -924,10 +924,10 @@ def rescore(
 def resolve(engine: Any = "naive", *, custom: Sequence[Any] = ()) -> NaiveEngine:
     """The engine a search asks for: ``"naive"``, ``"compiled"`` or an engine (design §12).
 
-    The compiled engine is 0.3's (design §6.2), so ``"compiled"`` is an error in 0.1,
-    and with a custom step (a rule's ``ds.custom``, a custom engine step), the error
-    names it: custom steps run in the naive engine only, never by a silent switch
-    (design §6.3).
+    The compiled engine is 0.3's (design §6.2), so ``"compiled"`` is a
+    `NotImplementedError` in 0.1 (D44); with a custom step (a rule's ``ds.custom``, a
+    custom engine step), it is a `ValueError` naming the step: custom steps run in the
+    naive engine only, never by a silent switch (design §6.3).
     """
     if isinstance(engine, NaiveEngine):
         return engine
@@ -941,7 +941,7 @@ def resolve(engine: Any = "naive", *, custom: Sequence[Any] = ()) -> NaiveEngine
                 f"the custom step {describe(custom[0])} runs in the naive engine only "
                 "(design §6.3); use engine='naive'"
             )
-        raise ValueError(
+        raise NotImplementedError(
             "the compiled engine is planned for 0.3 (design §6.2) and is not in this "
             "version; use engine='naive'"
         )

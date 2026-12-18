@@ -175,8 +175,8 @@ def test_a_keep_step_without_families_refits_the_first_top():
     assert all(f.family is None for f in res)
 
 
-def test_the_compiled_engine_is_refused_and_names_a_custom_rule():
-    with pytest.raises(ValueError, match=r"planned for 0\.3"):
+def test_issue_63_the_compiled_engine_is_refused_and_names_a_custom_rule():
+    with pytest.raises(NotImplementedError, match=r"planned for 0\.3"):
         run(engine="compiled")
 
     def house(batch, ctx):

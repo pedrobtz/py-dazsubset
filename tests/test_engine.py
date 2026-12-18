@@ -344,9 +344,14 @@ def house_rule(batch, ctx):
     return np.ones(len(batch.idx), dtype=bool)
 
 
-def test_the_compiled_engine_is_an_error_in_0_1():
-    with pytest.raises(ValueError, match=r"compiled engine.*0\.3"):
+def test_issue_63_the_compiled_engine_is_not_implemented_in_0_1():
+    # "Not yet" is NotImplementedError, apart from a malformed engine's ValueError (D44).
+    with pytest.raises(NotImplementedError, match=r"compiled engine.*0\.3") as err:
         _engine.resolve("compiled")
+    assert not isinstance(err.value, ValueError)
+    with pytest.raises(ValueError, match="naive") as err:
+        _engine.resolve("fast")
+    assert not isinstance(err.value, NotImplementedError)
 
 
 def test_the_compiled_engine_with_a_custom_step_names_the_step():
