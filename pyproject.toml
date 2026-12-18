@@ -20,7 +20,7 @@ dependencies = [
 ]
 keywords = ["subset selection", "linear regression", "time series", "model search", "forecasting"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Financial and Insurance Industry",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
@@ -31,6 +31,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
 ]
 
 [project.urls]
@@ -47,7 +48,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-exclude = [".agents", ".github", "CLAUDE.md", "uv.lock", ".python-version", "docs"]
+exclude = [".agents", ".github", "CLAUDE.md", "uv.lock", ".python-version", "docs", ".gitattributes"]
 
 [tool.uv.sources]
 # py-dazmodel main on 2026-12-18 (its 0.1.0, not yet on PyPI).
