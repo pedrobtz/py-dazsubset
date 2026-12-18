@@ -60,8 +60,8 @@ checks something the stage introduces and later stages build on.
 | 8 | [Examples and documentation site](#stage-8--examples-and-documentation-site) | quick | [#13](https://github.com/pedrobtz/py-dazsubset/issues/13) | [#33](https://github.com/pedrobtz/py-dazsubset/pull/33) | 2026-12-17 |
 | 9 | [Assurance](#stage-9--assurance) | quick | [#14](https://github.com/pedrobtz/py-dazsubset/issues/14) | [#36](https://github.com/pedrobtz/py-dazsubset/pull/36) | 2026-12-17 |
 | 10 | [Full CI](#stage-10--full-ci) | full | [#15](https://github.com/pedrobtz/py-dazsubset/issues/15) | [#38](https://github.com/pedrobtz/py-dazsubset/pull/38) | 2026-12-17 |
-| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#16](https://github.com/pedrobtz/py-dazsubset/issues/16) | | |
-| 12 | [Review](#stage-12--review) | full | [#17](https://github.com/pedrobtz/py-dazsubset/issues/17) | | |
+| 11 | [v0.1.0 readiness](#stage-11--v010-readiness) | full | [#16](https://github.com/pedrobtz/py-dazsubset/issues/16) | [#72](https://github.com/pedrobtz/py-dazsubset/pull/72) | 2026-12-18 |
+| 12 | [Review](#stage-12--review) | full | [#17](https://github.com/pedrobtz/py-dazsubset/issues/17) | [#68](https://github.com/pedrobtz/py-dazsubset/pull/68), [#70](https://github.com/pedrobtz/py-dazsubset/pull/70), [#74](https://github.com/pedrobtz/py-dazsubset/pull/74) | |
 
 The two `full` feature stages:
 
@@ -610,6 +610,12 @@ fixed.
 **Design.** [§4.1](design.md#41-features-by-version),
 [§15](design.md#15-decisions) (D23).
 
+**Status (2026-12-18).** On the stage's pull request: version 0.1.0,
+the changelog section (dated on release day), `release.yml`, the README,
+`py.typed` and the packaging review, and, its last commit, `dazmodel`
+0.1.0 from PyPI (the git source removed, `uv lock`), released the same
+day. The TestPyPI criterion waits for the trusted publishers.
+
 ## Stage 12 — Review
 
 **Issue.** [#17](https://github.com/pedrobtz/py-dazsubset/issues/17), sub-issue of
@@ -667,9 +673,6 @@ No pull request closes this issue; it closes when both reviews are done.
 
 ## Blocking open questions
 
-- **`dazmodel` 0.1.0 on PyPI** blocks Stage 11: a PyPI package cannot
-  depend on a git source. Until then every stage depends on a pinned
-  `py-dazmodel` commit. No feature stage waits on it.
 - **Trusted publisher.** The PyPI release needs a trusted publisher on
   PyPI (repository `pedrobtz/py-dazsubset`, workflow `release.yml`,
   environment `pypi`) and on TestPyPI (environment `testpypi`),

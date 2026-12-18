@@ -66,6 +66,11 @@ profile; the coverage floor, 99%, set in the quick and full test jobs
 (`--cov-fail-under`); and #28: the refit's RSS check allows the
 rounding the stage-1 RSS carries on its own scale,
 `max(1e-8 RSS, 1e-13 TSS (1 + ‖b‖₁)²)` (D36).
+Stage 11 (#16, 2026-12-18): version 0.1.0, `dazmodel>=0.1.0` from PyPI, `.github/workflows/release.yml` (TestPyPI on dispatch,
+then the example search from the upload; PyPI on a `v*` tag; trusted
+publishing, environments `testpypi` and `pypi`), `py.typed`, the README
+from PyPI. `release.yml` refuses to publish while `dazmodel` has a git
+source.
 Stage 9 (#14, 2026-12-17): assurance, no new feature. Mutation testing
 with mutmut on the moments, the fits and their pivot test, the rules and
 the criteria (`.github/workflows/mutation.yml`, `[tool.mutmut]`), its
@@ -105,9 +110,8 @@ statistics (`restrict`). Stage 1 (#6) gave the
 terms, columns and one common sample, `sample_cost()`) and the refusals
 of design §5.2 and §7.1. Stage 0 (#5) gave the package, its CI and the
 brute-force test helper. The roadmap in `.agents/roadmap.md`, written by
-`pkg-roadmap`, takes it to v0.1.0. `dazmodel` comes from a `py-dazmodel`
-commit pinned in `[tool.uv.sources]` until it is on PyPI (Stage 11); to
-move the pin, edit its `rev` and run `uv lock`.
+`pkg-roadmap`, takes it to v0.1.0. `dazmodel` comes from PyPI
+(`dazmodel>=0.1.0`); `uv lock --upgrade-package dazmodel` moves the lock.
 
 ## Versions and dependents
 
@@ -369,9 +373,12 @@ value near zero on its natural scale (a coefficient against a
 one-standard-deviation effect, a covariance against the two standard
 errors), as `tests/test_moments.py`'s `close` and `Oracle` do. An
 elementwise relative tolerance on a value near zero fails on correct
-fits. `Oracle` hands statsmodels the target less its mean: on a raw
-target thousands of standard deviations from zero, statsmodels' own
-coefficients miss the bound (#23). The refit (§10.1) is the opposite
+fits. `Oracle` hands statsmodels the target less its mean and the
+columns standardised, then maps the estimates back: on a raw target, or
+a raw column, thousands of standard deviations from zero or of spreads
+far apart, statsmodels' own estimates miss the bound (#23, #69).
+`rulebrute.collinear` is design §5.3's pivot test (`1 - R²_j` below
+1e-8, by `lstsq` residuals), not a rank test (#71). The refit (§10.1) is the opposite
 case: it hands statsmodels the raw target, since the model written is
 the fit of that column (D31), so a test compares a refit with the fit
 from the moments on its RSS only, and its coefficients with statsmodels

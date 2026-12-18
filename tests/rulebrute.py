@@ -18,7 +18,8 @@ columns and its terms' metadata, without the package's rule code:
 - `params(space, model)`: the model's coefficients from statsmodels OLS.
 - `signs(space, rules)`: each term's expected sign, the declaration's with the
   ``sign`` rules over it, a chain's override winning over its series'.
-- `collinear(space, model)`: `brute.fit`'s rank deficiency of the design.
+- `pivots(space, model)` and `collinear(space, model)`: design §5.3's pivot test,
+  ``1 - R²_j`` of each term on what is before it below 1e-8, by `numpy.linalg.lstsq`.
 - `first_rejection(space, rules, model, ...)`: the first data rule the model fails,
   in the order design §10.3's counts use (``max_abs_corr``, the custom rules in
   the order given, collinear, ``max_vif``, ``signs``), or None.
@@ -32,7 +33,6 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
-import brute
 import dazmodel as dm
 import numpy as np
 import statsmodels.api as sm
@@ -198,10 +198,37 @@ def signs(space: Space, rules: Sequence[dict]) -> list[int]:
     return out
 
 
+TOL = 1e-8
+"""The pivot tolerance of design §5.3 (D4), written here rather than read from the package."""
+
+
+def pivots(space: Space, model: Sequence[int]) -> np.ndarray:
+    """``1 - R²_j`` of each term on the constant, the fixed terms and the terms before it.
+
+    Each is the residual sum of squares of the term's column, by `numpy.linalg.lstsq`
+    on ``[1, F, X_before]``, over its centred total sum of squares: design §5.3's
+    pivots, in the model's order, without the package's Cholesky.
+    """
+    n = len(space.y)
+    out = []
+    for i, j in enumerate(model):
+        Z = np.column_stack([np.ones(n), space.F, space.X[:, list(model[:i])]])
+        x = space.X[:, j]
+        coef, *_ = np.linalg.lstsq(Z, x, rcond=None)
+        r = x - Z @ coef
+        out.append(float(r @ r / ((x - x.mean()) @ (x - x.mean()))))
+    return np.array(out)
+
+
 def collinear(space: Space, model: Sequence[int]) -> bool:
-    """Whether the model's design ``[1, F, X_model]`` is rank deficient."""
-    F = space.F if space.F.shape[1] else None
-    return brute.fit(space.X, space.y, tuple(model), F).collinear
+    """Whether a pivot of the model, factored in its order, is below `TOL` (design §5.3).
+
+    Not the design's rank: a pair with ``1 - r² = 8e-10`` has full rank and is
+    refused (#71). The engine factors the searched terms, then the required ones; a
+    model with required terms is factored here in the order given, which can differ
+    only for a pivot within rounding of `TOL`.
+    """
+    return bool(np.any(pivots(space, model) < TOL))
 
 
 def scale(space: Space, model: Sequence[int]) -> np.ndarray:

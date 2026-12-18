@@ -24,7 +24,7 @@ import pandas as pd
 import pytest
 import rulebrute
 from frames import frame
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from spaces import frame_of, space_of
 
@@ -226,6 +226,8 @@ def test_a_required_term_is_in_every_model_and_not_counted_in_k():
     collinear=st.booleans(),
     at=st.floats(0, 1, exclude_max=True),
 )
+# #71: 1 - r² of 8.4e-10, full rank but below the pivot tolerance, so refused.
+@example(seed=24795, n=14, p=2, f=0, collinear=False, at=0.0)
 def test_max_abs_corr_admits_what_the_partial_correlation_admits(seed, n, p, f, collinear, at):
     mom = arrays(seed, n, p, f, collinear=collinear and p >= 3)
     space = rulebrute.Space.of(mom)
@@ -240,6 +242,25 @@ def test_max_abs_corr_admits_what_the_partial_correlation_admits(seed, n, p, f, 
         scored = {m for m in admitted - rejected if not rulebrute.collinear(space, m)}
         assert scored_by_size(ranking, k) == scored, f"k={k}, r={r}"
         assert ranking.attrition[k].rejected["max_abs_corr"] == len(rejected)
+
+
+@pytest.mark.parametrize("deficit", [1e-9, 5e-9, 2e-8, 1e-6])
+def test_the_collinear_oracle_is_the_pivot_test(deficit):
+    # #71: collinear means a pivot 1 - R²_j below 1e-8 (design §5.3), not a rank
+    # deficiency. Two columns whose 1 - r² is `deficit` exactly (orthonormal parts) are
+    # collinear below 1e-8 and not above it, for the oracle and for the fit alike.
+    n = 30
+    q = np.linalg.qr(
+        np.column_stack([np.ones(n), np.random.default_rng(1).standard_normal((n, 3))])
+    )[0]
+    u = q[:, 1]
+    v = math.sqrt(1.0 - deficit) * q[:, 1] + math.sqrt(deficit) * q[:, 2]
+    mom = ds.moments(space_of(0), frame_of(np.column_stack([u, v]), q[:, 3] + u, np.empty((n, 0))))
+    space = rulebrute.Space.of(mom)
+    np.testing.assert_allclose(rulebrute.pivots(space, (0, 1)), [1.0, deficit], rtol=1e-6)
+    assert rulebrute.collinear(space, (0, 1)) is (deficit < 1e-8)
+    assert mom.fit([0, 1]).ok is (deficit >= 1e-8)
+    assert not rulebrute.collinear(space, (1,))
 
 
 def trended(case, n=80, seed=0):

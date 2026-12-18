@@ -17,10 +17,6 @@ name: CI
 # job after `changes`. The filter is a job, not `paths-ignore`, so the checks
 # still report (as skipped) and a required check never waits for a run that
 # never starts.
-#
-# dazmodel is not on PyPI yet: uv installs it from the py-dazmodel commit pinned
-# in pyproject.toml ([tool.uv.sources]), a public repository, so no secret is
-# needed.
 
 on:
   pull_request:
@@ -223,16 +219,14 @@ jobs:
           fi
       # The example search (tools/make_examples.py, roadmap Stage 8) from the
       # installed wheel, not the source tree: a fresh environment holds the wheel,
-      # dazmodel from the commit pyproject.toml pins, and pytest. The examples'
-      # tests rerun the script and find examples/ again; --noconftest leaves out
-      # the hypothesis profiles, which these tests do not use.
+      # dazmodel from PyPI, and pytest. The examples' tests rerun the script and find
+      # examples/ again; --noconftest leaves out the hypothesis profiles, which
+      # these tests do not use.
       - name: The example search runs from the installed wheel
         shell: bash
         run: |
-          rev=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['tool']['uv']['sources']['dazmodel']['rev'])")
           uv venv --python 3.13 "$RUNNER_TEMP/wheel"
-          uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl \
-            "dazmodel @ git+https://github.com/pedrobtz/py-dazmodel@$rev" pytest
+          uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl pytest
           "$RUNNER_TEMP/wheel/bin/python" -c "import dazsubset; print(dazsubset.__file__)" \
             | grep -q "$RUNNER_TEMP/wheel/"
           "$RUNNER_TEMP/wheel/bin/python" -m pytest --noconftest -p no:cacheprovider tests/test_examples.py
