@@ -19,6 +19,7 @@ standard errors; the intercept on the scale of the terms it sums (`scale_of_alph
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 
 import brute
@@ -89,6 +90,17 @@ class Oracle:
     distance from zero in standard deviations: 1.4e-10 for a target 7,100 standard
     deviations from zero, where the fit from moments, which standardises the target,
     erred by 2 ε (#23, design §5.1, "Precision").
+
+    The fixed terms and the candidates are standardised on those rows too (less
+    their mean, over their standard deviation), and the estimates mapped back:
+    a coefficient over its column's standard deviation, a covariance over the two,
+    the intercept rebuilt from the means. That changes the problem statsmodels solves
+    by no more than a rounding per column, and makes its accuracy depend on κ, as the
+    tolerance does, not on the raw columns' scales. Fitted raw, a column 2.1e5
+    standard deviations from zero and spreads a factor 1e4 apart gave a covariance
+    off by 1.2e-10 of its two standard errors and a fixed coefficient off by 1.4e-10
+    of a one-standard-deviation effect, where the fit from moments matched exact
+    rational arithmetic to 1e-15 (#69).
     """
 
     def __init__(self, bound: ds.BoundCandidates, rows=None):
@@ -100,15 +112,24 @@ class Oracle:
         self.n = len(self.y)
         self.shift = float(self.y.mean())
 
+    def _columns(self, subset):
+        """The fixed terms and the subset's columns, with their means and deviations."""
+        Z = np.column_stack([self.F, self.X[:, list(subset)]])
+        return Z, Z.mean(axis=0), Z.std(axis=0)
+
     def fit(self, subset):
-        Z = np.column_stack([np.ones(self.n), self.F, self.X[:, list(subset)]])
+        Z, mean, sd = self._columns(subset)
+        Z = np.column_stack([np.ones(self.n), (Z - mean) / sd])
         return sm.OLS(self.y - self.shift, Z).fit()
 
     def check(self, fit: ds.SubsetFit, res, tol: float = TOL) -> None:
         subset, f = list(fit.subset), self.F.shape[1]
         X, F, y = self.X[:, subset], self.F, self.y
-        params, cov = np.asarray(res.params), np.asarray(res.cov_params())
-        alpha, gamma, beta = params[0] + self.shift, params[1 : 1 + f], params[1 + f :]
+        _, mean, sd = self._columns(subset)
+        slopes = np.asarray(res.params)[1:] / sd
+        cov = np.asarray(res.cov_params())[1:, 1:] / np.outer(sd, sd)
+        gamma, beta = slopes[:f], slopes[f:]
+        alpha = float(np.asarray(res.params)[0]) + self.shift - float(np.sum(slopes * mean))
         assert fit.ok
         assert fit.terms == tuple(self.bound.terms[j].name for j in subset)
         assert fit.n == int(res.nobs) == self.n
@@ -118,7 +139,7 @@ class Oracle:
         close(fit.alpha, alpha, scale_of_alpha(y, F, X, gamma, beta), tol, "alpha")
         close(fit.rss, res.ssr, 0.0, tol, "rss")
         close(fit.sigma2, res.scale, 0.0, tol, "sigma2")
-        cov = cov[1 + f :, 1 + f :]
+        cov = cov[f:, f:]
         sd_beta = np.sqrt(np.diag(cov))
         close(fit.cov, cov, np.outer(sd_beta, sd_beta), tol, "cov")
 
@@ -135,6 +156,32 @@ def test_close_fails_beyond_its_tolerance():
         close([2e-10], [0.0], 1.0, TOL, "x")
     with pytest.raises(AssertionError):
         close([1.0, 2.0], [1.0], 0.0, TOL, "x")
+
+
+def test_the_oracle_fails_a_fit_off_by_more_than_its_tolerance():
+    # #69 moved the oracle to standardised columns; a fit off by twice the tolerance,
+    # on each estimate's natural scale, must still fail it, and the fit itself pass.
+    mom = generated(5, n=40, p=3, f=1)
+    oracle = Oracle(mom.bound)
+    fit = mom.fit([0, 2])
+    oracle.assert_equal(fit)
+    y, F, X = oracle.y, oracle.F, oracle.X[:, [0, 2]]
+    sd_beta = np.sqrt(np.diag(fit.cov))
+    off = 2 * TOL
+    beta = fit.beta + np.array([off * (abs(fit.beta[0]) + y.std() / X[:, 0].std()), 0.0])
+    gamma = fit.gamma + off * (np.abs(fit.gamma) + y.std() / F.std(axis=0))
+    cov = fit.cov.copy()
+    cov[0, 1] = cov[1, 0] = cov[0, 1] + off * (abs(cov[0, 1]) + sd_beta[0] * sd_beta[1])
+    scale = scale_of_alpha(y, F, X, fit.gamma, fit.beta)
+    for what, wrong in [
+        ("beta", {"beta": beta}),
+        ("gamma", {"gamma": gamma}),
+        ("cov", {"cov": cov}),
+        ("alpha", {"alpha": fit.alpha + off * (abs(fit.alpha) + scale)}),
+        ("rss", {"rss": fit.rss * (1 + off)}),
+    ]:
+        with pytest.raises(AssertionError, match=what):
+            oracle.assert_equal(dataclasses.replace(fit, **wrong))
 
 
 # --- rows, blocks and unions --------------------------------------------------------------
@@ -219,6 +266,11 @@ def test_every_subset_fit_equals_statsmodels(f, seed, n, p):
 # #23: a target 7,100 standard deviations from zero, which statsmodels fits on its raw
 # scale: its trend coefficient erred by 1.4e-10 of a one-standard-deviation effect.
 @example(seed=1165, target_chain="", holdout=0)
+# #69: a[t] 2.1e5 standard deviations from zero, which statsmodels fitted raw: its
+# covariance of (a[t], diff(b, lag=1)[t-2]) erred by 1.18 times the tolerance, and with
+# no holdout the dummy's coefficient by 1.17 times.
+@example(seed=3681, target_chain="", holdout=1)
+@example(seed=3681, target_chain="", holdout=0)
 def test_fits_on_chains_lags_and_a_trend_equal_statsmodels(seed, target_chain, holdout):
     # The columns of a real binding: chains, lags, a fixed dummy and a trend. Lags of a
     # persistent series are correlated, so each subset's tolerance is the larger of 1e-10
