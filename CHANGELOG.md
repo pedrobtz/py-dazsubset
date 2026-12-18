@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (unreleased)
+
+The first release. `dazsubset` searches small linear regressions for
+time series (two to five terms out of tens to a few hundred candidates)
+under declared rules, scores every subset from moments on one common
+sample, refits the finalists with statsmodels and writes them as one
+`dazmodel` file. It needs Python 3.12 or later, NumPy, pandas,
+statsmodels and `dazmodel` 0.1.0; pyarrow, if installed, makes the
+sidecar Parquet.
+
+- Release (roadmap Stage 11): `.github/workflows/release.yml` builds
+  the sdist and wheel and checks them with `twine check --strict`,
+  publishes to TestPyPI on a manual dispatch and runs the example search
+  from the uploaded package, and publishes to PyPI on a `v*` tag, by
+  trusted publishing. The wheel ships `py.typed`. `dazmodel` is pinned
+  to `py-dazmodel` 909d3e3 until its 0.1.0 is on PyPI.
+- Tests: the moments' statsmodels oracle fits standardised columns, so a
+  column far from zero for its spread no longer fails a correct fit
+  (#69); the rules' collinearity oracle is design §5.3's pivot test, not
+  a rank test (#71).
 
 - **Renamed parameters** (#61, D41), with no deprecation since nothing
   is released:

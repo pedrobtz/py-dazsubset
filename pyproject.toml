@@ -1,6 +1,6 @@
 [project]
 name = "dazsubset"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Search small, interpretable linear regressions for time series under declared rules"
 readme = "README.md"
 authors = [
