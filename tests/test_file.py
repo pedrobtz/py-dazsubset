@@ -339,6 +339,10 @@ def test_issue_39_a_save_that_fails_leaves_the_earlier_file_and_sidecar_as_they_
         b.save(path)
     monkeypatch.setattr(_search, "_temporary", original)
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+    # A temporary that cannot be written is removed.
+    with pytest.raises(TypeError):
+        _search._temporary(tmp_path / "t.json", "not bytes")
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
     # And with nothing before: no file and no sidecar are left.
     monkeypatch.setattr(_search.os, "replace", fail_at("file"))
     with pytest.raises(PermissionError):
@@ -354,7 +358,7 @@ def test_issue_39_a_save_that_fails_leaves_the_earlier_file_and_sidecar_as_they_
 def test_issue_39_a_path_that_is_a_directory_is_refused_before_anything_is_written(tmp_path):
     _, _, res = run(21, 1, top=1)
     (tmp_path / "d.json").mkdir()
-    with pytest.raises(IsADirectoryError, match="d.json"):
+    with pytest.raises(IsADirectoryError, match=r"d\.json"):
         res.save(tmp_path / "d.json")
     assert [p.name for p in tmp_path.iterdir()] == ["d.json"]
     assert list((tmp_path / "d.json").iterdir()) == []
