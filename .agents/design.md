@@ -603,7 +603,10 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   "module:qualname", "sha256"}` plus `params` from its `to_dict()` when
   it has one, the hash over `inspect.getsource` of the function or of
   the step's class, None where there is no source. The base classes'
-  `to_dict()` is the instance's public attributes.
+  `to_dict()` is the instance's public attributes. Amended 2026-12-18
+  (#47, D38): a callable bound to values adds `state`, the SHA-256 of
+  those values as JSON data; a `functools.partial` is named and hashed
+  after the function it wraps.
 - **The compiled engine in 0.1.** `engine="compiled"` is a `ValueError`
   saying it is 0.3's; given a custom step (a custom engine step, or a
   `ds.custom` rule), the error names it by
@@ -855,7 +858,8 @@ Settled 2026-12-17 (Stage 4), where this section left the API open:
   "custom", "custom": "module:qualname", "sha256"}`, the step record's
   form (§6.3). `rule_from_dict` refuses unknown and missing keys, and
   rebuilds a custom rule by importing it, refusing it when its source's
-  SHA-256 differs. Values are numbers (`value` a float for the two
+  SHA-256 differs, or when its record's `state` (D38) is not that of the
+  function imported. Values are numbers (`value` a float for the two
   thresholds, an integer for quotas), so equal rules have equal JSON.
 - **Names resolve at the search.** A rule names series and terms (in
   `dazmodel`'s equation form), not positions; the engine binds them to
@@ -1986,6 +1990,22 @@ Each decision has its date and, where it came from the review of
   about 45,000 ε. 2^16 ε leaves a column 16 bits of resolution, far
   finer than any series measured; a constant target ran the whole search
   and then failed the export on a score of −∞.
+- **D38 (2026-12-18, #47), the values a custom step or rule is bound
+  to:** its record adds `state`, the SHA-256 of `dm.canonical` of the
+  values it is bound to, when there are any: a `functools.partial`'s
+  `args` and `keywords` (named and hashed after the function it wraps),
+  a function's closure cells by name, its defaults and keyword defaults;
+  NumPy values as their values, an array with its dtype and shape, a
+  callable by its name, source hash and own state, an object with
+  `to_dict()` by its class and that dict. A bound value that is not
+  JSON data is refused before the search (a `ValueError` for a step, a
+  `ds.RuleError` for a rule), and `rule_from_dict` refuses a record
+  whose state the imported function does not have (§6.3, §7.2). Two
+  partials of one function, or two closures of one factory, recorded
+  one name and one source hash, so different filters shared a search id
+  and a set id, against D17; a record without bound values is as
+  before, so no id of a plain function moves. A callable object's own
+  attributes are recorded only through its `to_dict()`, as before.
 
 ## 16. Roadmap
 

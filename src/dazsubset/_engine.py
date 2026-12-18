@@ -26,7 +26,7 @@ from dazsubset import _criteria, _rules
 from dazsubset._criteria import Reference
 from dazsubset._fit import readonly
 from dazsubset._moments import Moments
-from dazsubset._records import qualified, source_hash
+from dazsubset._records import Unrepresentable, qualified, source_hash, state
 from dazsubset._steps import (
     BUILTIN,
     DEFAULTS,
@@ -258,6 +258,12 @@ def record(kind: str, step: Any) -> dict[str, Any]:
         return {"step": kind, "name": type(step).__name__, "params": step.to_dict()}
     name, target = qualified(step)
     out: dict[str, Any] = {"step": kind, "custom": name, "sha256": source_hash(target)}
+    try:
+        bound = state(step)
+    except Unrepresentable as err:
+        raise ValueError(f"the custom {kind} step's record is not JSON data: {err}") from None
+    if bound is not None:
+        out["state"] = bound
     to_dict = getattr(step, "to_dict", None)
     if callable(to_dict):
         out["params"] = to_dict()

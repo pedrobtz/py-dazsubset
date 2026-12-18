@@ -482,7 +482,7 @@ def test_issue_43_a_target_constant_on_the_sample_is_refused_at_bind(case):
         df["y"] = 5.0 + 0.1 * np.arange(30)
         target_chain = "diff(lag=1)"
     space = ds.Candidates("y", target_chain=target_chain, chains={"*": [""]}, lags={"*": [0]})
-    with pytest.raises(ds.CandidatesError, match="the target .* is constant on the sample") as err:
+    with pytest.raises(ds.CandidatesError, match=r"the target .* is constant on the sample") as err:
         space.bind(df)
     assert err.value.series == "y"
     with pytest.raises(ds.CandidatesError, match="constant on the sample"):
