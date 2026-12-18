@@ -493,8 +493,9 @@ class Candidates:
             A frame without a period index, a period missing from it, a gap
             inside a series, a series the declaration names and the frame
             lacks, a chain outside its domain on the periods the search
-            reads, a holdout that leaves no period, or no period on which
-            every column is present; each names the series and the period.
+            reads, a holdout that leaves no period, no period on which every
+            column is present, two terms of one name (#44), or a target
+            constant on the sample (#43); each names the series and the period.
         """
         from dazsubset._space import bind
 

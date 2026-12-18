@@ -432,6 +432,7 @@ def bind(c: Candidates, df: pd.DataFrame) -> BoundCandidates:
                 term = Term(name, "series", series, chain, lag, tags=tags, sign=sign)
                 terms.append(term)
                 columns.append(series_column(term))
+    _distinct_names(target, fixed, terms)
 
     lo, hi, end = _sample(columns, c.holdout, index, frequency, label)
     sample = Sample(
@@ -465,6 +466,34 @@ def bind(c: Candidates, df: pd.DataFrame) -> BoundCandidates:
     cost = _cost(columns, [*fixed_series, *names], observed, c.holdout, index, frequency, label)
     cost = cost.loc[sorted(cost.index, key=lambda s: (-cost.loc[s, "lost"], s))]
     return BoundCandidates(c, sample, target, tuple(fixed), tuple(terms), frame, cost)
+
+
+def _distinct_names(target: Term, fixed: list[Term], terms: list[Term]) -> None:
+    """Refuse two terms with one name: the target, the fixed terms and the candidates (#44).
+
+    Columns, positions, rules and model ids are keyed by a term's name (design §7.1),
+    so a second term of one name would overwrite the first, and two equations would
+    share an id.
+    """
+    roles = [(target, "the target")]
+    roles += [(t, "the fixed term") for t in fixed]
+    roles += [(t, "the candidate") for t in terms]
+    seen: dict[str, tuple[Term, str]] = {}
+    for term, role in roles:
+        if term.name not in seen:
+            seen[term.name] = (term, role)
+            continue
+        first, first_role = seen[term.name]
+
+        def of(t: Term, r: str) -> str:
+            return r if t.series is None else f"{r} of series {t.series!r}"
+
+        raise CandidatesError(
+            f"two terms are named {term.name}: {of(first, first_role)} and "
+            f"{of(term, role)}; rename a series, since columns, rules and model ids go "
+            "by a term's name (design §7.1)",
+            series=term.series,
+        )
 
 
 def _sample(
