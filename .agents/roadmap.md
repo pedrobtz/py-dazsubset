@@ -610,6 +610,15 @@ fixed.
 **Design.** [§4.1](design.md#41-features-by-version),
 [§15](design.md#15-decisions) (D23).
 
+**Status (2026-12-18).** Everything but the switch to `dazmodel` from
+PyPI is on the stage's pull request: version 0.1.0, the changelog
+section (dated on release day), `release.yml`, the README, `py.typed`
+and the packaging review, with the `py-dazmodel` pin moved to 909d3e3.
+The switch (the git source removed, `dazmodel>=0.1.0` from PyPI, `uv
+lock`) is the pull request's last commit, made once `dazmodel` 0.1.0 is
+on PyPI; the TestPyPI criterion waits for it and for the trusted
+publishers.
+
 ## Stage 12 — Review
 
 **Issue.** [#17](https://github.com/pedrobtz/py-dazsubset/issues/17), sub-issue of
