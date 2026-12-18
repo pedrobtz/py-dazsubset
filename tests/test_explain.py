@@ -580,7 +580,7 @@ def test_issue_49_explain_at_k_coefficients_against_n_rows(extra):
     res = ds.search(space_of(0), frame_of(X, y, np.empty((n, 0))), 1, top=1)
     terms = [t.name for t in res.moments.terms][: n - 1 + extra]
     K = len(terms) + 1
-    assert K == n + extra
+    assert n + extra == K
     e = res.explain(terms)
     assert e.status == "not searched"
     if extra < 0:
