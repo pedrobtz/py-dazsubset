@@ -1,6 +1,6 @@
-"""The naive engine: the five steps put together, the size refusal and the rescoring (design §6).
+"""The NumPy engine: the five steps put together, the size refusal and the rescoring (design §6).
 
-`naive(...)` returns a `NaiveEngine`; calling it on `Moments` with rules (design
+`numpy(...)` returns a `NumpyEngine`; calling it on `Moments` with rules (design
 §7.2) runs, for each size, every batch through `enumerate`, the rules and `filter`,
 `fit`, `score` and `keep`, counting what each rule rejects, then rescores
 what the keep step held in one routine (`rescore`) and lets the keep step pick the
@@ -45,7 +45,7 @@ __all__ = [
     "LIMIT",
     "TIE",
     "Attrition",
-    "NaiveEngine",
+    "NumpyEngine",
     "Ranking",
     "Reference",
     "Run",
@@ -53,12 +53,12 @@ __all__ = [
     "check_sizes",
     "judge",
     "make_contexts",
-    "naive",
+    "numpy",
     "resolve",
 ]
 
 LIMIT = 10**9
-"""The naive engine refuses a search of more subsets than this without ``allow_large``
+"""The NumPy engine refuses a search of more subsets than this without ``allow_large``
 (design §6.4)."""
 
 TIE = 1e-10
@@ -256,14 +256,14 @@ def check_size(
     if unknown and not allow_large:
         raise ValueError(
             f"{step} cannot count the subsets of size {unknown[0]} (it has no count(ctx)), "
-            f"so the naive engine's limit of {LIMIT:,} subsets cannot be checked (design "
+            f"so the NumPy engine's limit of {LIMIT:,} subsets cannot be checked (design "
             "§6.4): give the step a count(ctx), or pass allow_large=True"
         )
     known = [c for c in counts.values() if c is not None]
     total = sum(known)
     if total > LIMIT and not allow_large:
         raise ValueError(
-            f"the search has {total:,} subsets, above the naive engine's limit of "
+            f"the search has {total:,} subsets, above the NumPy engine's limit of "
             f"{LIMIT:,} (design §6.4): declare fewer variants or a narrower lag window, "
             "or pass allow_large=True"
         )
@@ -351,7 +351,7 @@ def _check_step(kind: str, step: Any) -> Any:
     return step
 
 
-def naive(
+def numpy(
     *,
     enumerate_step: Callable[[Context], Iterable[np.ndarray]] | None = None,
     filter_step: Callable[[Batch, Context], np.ndarray] | None = None,
@@ -359,14 +359,14 @@ def naive(
     score_step: Callable[[Batch, Context], np.ndarray] | None = None,
     keep_step: Keep | None = None,
     batch: int = BATCH,
-) -> NaiveEngine:
-    """The naive engine, from its five steps (design §6.1, §6.3).
+) -> NumpyEngine:
+    """The NumPy engine, `ds.engine.numpy()`, from its five steps (design §6.1, §6.3).
 
     Parameters
     ----------
     enumerate_step, filter_step, fit_step, score_step, keep_step
         The steps, named by their kind (design §6.3, D41); each one not given is its default (`ds.steps.Combinations`,
-        `Rules`, `OLS`, `EBIC`, `Families`), so ``naive()`` is the reference engine. A
+        `Rules`, `OLS`, `EBIC`, `Families`), so ``numpy()`` is the reference engine. A
         step is a callable with its step's signature, or an instance of a subclass
         of its base class; a keep step is always a `ds.steps.Keep`.
     batch : int, default 500,000
@@ -375,7 +375,7 @@ def naive(
 
     Returns
     -------
-    NaiveEngine
+    NumpyEngine
         Called as ``engine(mom, k, rules=None, top=50, variants=3, seed=0,
         allow_large=False)``.
 
@@ -395,7 +395,7 @@ def naive(
         "keep": keep_step,
     }
     steps = {kind: _check_step(kind, step) for kind, step in given.items()}
-    return NaiveEngine(
+    return NumpyEngine(
         steps,
         _integer(batch, "batch is the number of subsets per batch:", 1),
         given=frozenset(kind for kind, step in given.items() if step is not None),
@@ -428,10 +428,10 @@ class Run:
     rules: RuleSet
 
 
-class NaiveEngine:
-    """The naive engine: NumPy batches through five steps (design §6.1, §6.3).
+class NumpyEngine:
+    """The NumPy engine: batches of subsets through five steps in NumPy (design §6.1, §6.3).
 
-    Built by `naive`, and called as ``engine(mom, k, *, rules=None, top=50,
+    Built by `numpy`, and called as ``engine(mom, k, *, rules=None, top=50,
     variants=3, seed=0, allow_large=False)`` to give a `Ranking`.
 
     Parameters
@@ -442,10 +442,10 @@ class NaiveEngine:
     batch : int
         Subsets per batch.
     given : frozenset of str
-        The kinds of the steps given to `naive`, rather than its defaults.
+        The kinds of the steps given to `numpy`, rather than its defaults.
     """
 
-    name = "naive"
+    name = "numpy"
 
     def __init__(self, steps: dict[str, Any], batch: int, *, given: frozenset[str] = frozenset()):
         self._steps = steps
@@ -481,7 +481,7 @@ class NaiveEngine:
 
     def __repr__(self) -> str:
         steps = ", ".join(f"{kind}_step={describe(s)}" for kind, s in self._steps.items())
-        return f"<NaiveEngine {steps}, batch={self._batch}>"
+        return f"<NumpyEngine {steps}, batch={self._batch}>"
 
     def __call__(
         self,
@@ -648,7 +648,7 @@ class NaiveEngine:
             rules=ruleset,
         )
 
-    def with_score(self, score: Callable[[Batch, Context], np.ndarray]) -> NaiveEngine:
+    def with_score(self, score: Callable[[Batch, Context], np.ndarray]) -> NumpyEngine:
         """The same engine with another score step (`ds.search`'s ``rank=``, design §12).
 
         Refused when the engine was given its own score step: the ranking is then
@@ -670,7 +670,7 @@ class NaiveEngine:
                 f"{describe(self._steps['score'])}; give one of them"
             )
         steps = {f"{kind}_step": s for kind, s in self._steps.items() if kind in self._given}
-        return naive(**steps, score_step=score, batch=self._batch)
+        return numpy(**steps, score_step=score, batch=self._batch)
 
 
 def make_contexts(
@@ -991,28 +991,28 @@ def rescore(
 # --- choosing an engine --------------------------------------------------------------------
 
 
-def resolve(engine: Any = "naive", *, custom: Sequence[Any] = ()) -> NaiveEngine:
-    """The engine a search asks for: ``"naive"``, ``"compiled"`` or an engine (design §12).
+def resolve(engine: Any = "numpy", *, custom: Sequence[Any] = ()) -> NumpyEngine:
+    """The engine a search asks for: ``"numpy"``, ``"compiled"`` or an engine (design §12).
 
     The compiled engine is 0.3's (design §6.2), so ``"compiled"`` is a
     `NotImplementedError` in 0.1 (D44); with a custom step (a rule's ``ds.custom``, a
     custom engine step), it is a `ValueError` naming the step: custom steps run in the
-    naive engine only, never by a silent switch (design §6.3).
+    NumPy engine only, never by a silent switch (design §6.3).
     """
-    if isinstance(engine, NaiveEngine):
+    if isinstance(engine, NumpyEngine):
         return engine
     if not isinstance(engine, str):
-        raise TypeError(f"engine is 'naive', 'compiled' or ds.engine.naive(...), not {engine!r}")
-    if engine == "naive":
-        return naive()
+        raise TypeError(f"engine is 'numpy', 'compiled' or ds.engine.numpy(...), not {engine!r}")
+    if engine == "numpy":
+        return numpy()
     if engine == "compiled":
         if custom:
             raise ValueError(
-                f"the custom step {describe(custom[0])} runs in the naive engine only "
-                "(design §6.3); use engine='naive'"
+                f"the custom step {describe(custom[0])} runs in the NumPy engine only "
+                "(design §6.3); use engine='numpy'"
             )
         raise NotImplementedError(
             "the compiled engine is planned for 0.3 (design §6.2) and is not in this "
-            "version; use engine='naive'"
+            "version; use engine='numpy'"
         )
-    raise ValueError(f"engine is 'naive', 'compiled' or ds.engine.naive(...), not {engine!r}")
+    raise ValueError(f"engine is 'numpy', 'compiled' or ds.engine.numpy(...), not {engine!r}")

@@ -21,18 +21,35 @@ sidecar Parquet.
   (#69); the rules' collinearity oracle is design §5.3's pivot test, not
   a rank test (#71).
 
+- **The method and the engine are named apart** (#61, D46), with no
+  deprecation since nothing is released:
+
+  | Before | Now |
+  | --- | --- |
+  | `ds.engine.naive(...)` | `ds.engine.numpy(...)` |
+  | `ds.engine.NaiveEngine` | `ds.engine.NumpyEngine` |
+  | `ds.search(engine="naive")`, `set.run.engine: "naive"` | `ds.search(engine="numpy")`, `set.run.engine: "numpy"` |
+  | (none) | `ds.search(method="exhaustive")` |
+
+  `method=` says what is searched: `"exhaustive"`, every subset the rules
+  admit, the only value in 0.1 (any other is a `ValueError`); `engine=`
+  says how it is computed, the NumPy engine now and the compiled one in
+  0.3. `set.search` records `"method": "exhaustive"`, and the search id
+  hashes it in its `dazsubset.search/1` inputs, so every search id
+  changes once, and with it each model's `provenance.search` and the set
+  id.
 - **Renamed parameters** (#61, D41), with no deprecation since nothing
   is released:
 
   | Before | Now |
   | --- | --- |
-  | `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=)` | `ds.engine.naive(enumerate_step=, filter_step=, fit_step=, score_step=, keep_step=)` |
+  | `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=)` | `ds.engine.numpy(enumerate_step=, filter_step=, fit_step=, score_step=, keep_step=)` |
   | `ds.at_least(m)`, `ds.at_most(m)` | `ds.at_least(value)`, `ds.at_most(value)` |
   | `ds.max_abs_corr(r)`, `ds.max_vif(v)` | `ds.max_abs_corr(value)`, `ds.max_vif(value)` |
   | `ds.sign(series, sign)` | `ds.sign(series, value)` |
   | `engine(moments, k)`, `ds.finalists(moments, ...)`, `ds.rules.ruleset(rules, moments)` | `engine(mom, k)`, `ds.finalists(mom, ...)`, `ds.rules.ruleset(rules, mom)` |
 
-  `NaiveEngine`'s repr names the steps the same way. The records in the
+  `NumpyEngine`'s repr names the steps the same way. The records in the
   file (`set.search.steps`, the rules' `to_dict()`) do not change, so no
   search id moves. `ds.search(engine=)` keeps its name.
 - Suggestions and questions from the review of 7bcf7aa (#17):
@@ -113,8 +130,8 @@ sidecar Parquet.
   `|Cij - Cji|/2` (design §10.1, D35). Model ids change by that rounding.
 
 - The search (design §12, D32 to D34): `ds.search(space, df, k,
-  rules=None, rank=None, top=50, variants=3, engine="naive", seed=0,
-  allow_large=False, maxlags=None, progress=None)` binds the declaration,
+  rules=None, rank=None, top=50, variants=3, engine="numpy", seed=0,
+  allow_large=False, maxlags=None, progress=None, method="exhaustive")` binds the declaration,
   runs the engine, refits the best member of each kept family and gives a
   `ds.SearchResult`, a read-only sequence of `ds.Finalist` in rank order.
   `rank` is `"ebic"`, `"bic"`, `ds.ebic(gamma=)` or `ds.bic()`, by
@@ -197,8 +214,8 @@ sidecar Parquet.
   rule in a fixed order, collinear, scored and kept.
 - `ds.steps.Combinations` no longer takes `one_per_base`, which is now
   the rule `ds.one_per_base()`; steps read the rules as `ctx.rules`.
-- `ds.engine.naive(enumerate=, filter=, fit=, score=, keep=, batch=)` puts
-  the naive engine together from five replaceable steps (design §6.1,
+- `ds.engine.numpy(enumerate_step=, ..., keep_step=, batch=)` puts
+  the NumPy engine together from five replaceable steps (design §6.1,
   §6.3); `engine(mom, k, top=50, seed=0)` searches every subset of the
   sizes `k` and returns a `ds.engine.Ranking`, the same list brute force
   gives, whatever the batch size. The kept subsets are rescored in one

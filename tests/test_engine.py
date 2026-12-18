@@ -1,4 +1,4 @@
-"""The naive engine against brute force, its seed, its batches and its tie rule (design §6, §6.1).
+"""The NumPy engine against brute force, its seed, its batches and its tie rule (design §6, §6.1).
 
 Oracles: every subset of a generated space fitted from its rows by
 `numpy.linalg.lstsq` (`brute.fit_all`) and sorted by RSS within each size; the
@@ -32,8 +32,8 @@ RTOL = 1e-10
 
 
 def stage3(**steps):
-    """The naive engine scoring by RSS and keeping the best `top` of each size."""
-    return ds.engine.naive(**({"score_step": ds.steps.RSS(), "keep_step": ds.steps.TopN()} | steps))
+    """The NumPy engine scoring by RSS and keeping the best `top` of each size."""
+    return ds.engine.numpy(**({"score_step": ds.steps.RSS(), "keep_step": ds.steps.TopN()} | steps))
 
 
 # --- the brute-force ranking -------------------------------------------------------------
@@ -181,8 +181,8 @@ def test_the_same_seed_gives_the_same_list_and_ctx_rng_is_seeded_from_it():
 def test_a_different_batch_size_gives_the_same_list(batch):
     X, y, F = brute.generate(21, n=40, p=9, f=1)
     mom = ds.moments(space_of(1), frame_of(X, y, F))
-    reference = ds.engine.naive()(mom, k=(1, 4), top=12)
-    ranking = ds.engine.naive(batch=batch)(mom, k=(1, 4), top=12)
+    reference = ds.engine.numpy()(mom, k=(1, 4), top=12)
+    ranking = ds.engine.numpy(batch=batch)(mom, k=(1, 4), top=12)
     assert ranking.idx == reference.idx
     np.testing.assert_array_equal(ranking.score, reference.score)
     np.testing.assert_array_equal(ranking.rss, reference.rss)
@@ -243,7 +243,7 @@ def test_ties_within_a_relative_1e_10_straddle_the_limit(a):
     assert _engine.TIE == 1e-10
     for what, (b, tied) in cases.items():
         # Term 0 scores b, worse than term 1's a: a tie puts term 0 first by index.
-        ranking = ds.engine.naive(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
+        ranking = ds.engine.numpy(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
         expected = ((0,), (1,), (2,)) if tied else ((1,), (0,), (2,))
         assert ranking.idx == expected, f"{what}: b - a = {b - a!r}"
 
@@ -258,7 +258,7 @@ def test_a_score_exactly_at_the_tie_tolerance_ties(monkeypatch, a):
     at = a + tie * abs(a)
     assert at - a == tie * abs(a)
     for b, tied in [(at, True), (np.nextafter(at, np.inf), False)]:
-        ranking = ds.engine.naive(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
+        ranking = ds.engine.numpy(score_step=scores_of([b, a, a + 1.0]))(mom, k=1, top=3)
         assert ranking.idx == (((0,), (1,), (2,)) if tied else ((1,), (0,), (2,))), b - a
 
 
@@ -268,7 +268,7 @@ def test_a_tie_group_is_anchored_at_its_best_score():
     # Term 2 is best; term 1 within 0.6e-10 of it, term 0 within 0.6e-10 of term 1
     # but 1.2e-10 from term 2: terms 2 and 1 tie, term 0 starts the next group.
     values = [1.0 + 1.2e-10, 1.0 + 0.6e-10, 1.0]
-    ranking = ds.engine.naive(score_step=scores_of(values))(mom, k=1, top=3)
+    ranking = ds.engine.numpy(score_step=scores_of(values))(mom, k=1, top=3)
     assert ranking.idx == ((1,), (2,), (0,))
 
 
@@ -286,7 +286,7 @@ def test_a_tie_group_wider_than_the_margin_keeps_its_first_subset(keep, batch):
     values = np.full(mom.p, 5.0)
     values[:4] = [1.0 + 4e-13, 1.0, 1.0 + 1e-13, 1.0 + 2e-13]
     step = ds.steps.TopN() if keep == "TopN" else ds.steps.Families()
-    engine = ds.engine.naive(score_step=scores_of(values), keep_step=step, batch=batch)
+    engine = ds.engine.numpy(score_step=scores_of(values), keep_step=step, batch=batch)
     ranking = engine(mom, k=1, top=1, variants=1)
     assert ranking.idx == ((0,),)
 
@@ -322,22 +322,22 @@ def mom():
 )
 def test_the_engine_call_refuses_bad_arguments(mom, kwargs, error, match):
     with pytest.raises(error, match=match):
-        ds.engine.naive()(mom, **kwargs)
+        ds.engine.numpy()(mom, **kwargs)
 
 
 def test_the_engine_reads_moments_only(mom):
     with pytest.raises(TypeError, match="Moments"):
-        ds.engine.naive()(pd.DataFrame(), k=1)
+        ds.engine.numpy()(pd.DataFrame(), k=1)
 
 
 @pytest.mark.parametrize("batch", [0, -5, 2.5, True, None])
 def test_the_batch_size_is_a_positive_integer(batch):
     with pytest.raises((TypeError, ValueError), match="batch is"):
-        ds.engine.naive(batch=batch)
+        ds.engine.numpy(batch=batch)
 
 
 def test_sizes_beyond_the_space_give_nothing(mom):
-    ranking = ds.engine.naive()(mom, k=(5, 6), top=3)
+    ranking = ds.engine.numpy()(mom, k=(5, 6), top=3)
     assert ranking.idx == ((0, 1, 2, 3, 4),)
     assert dict(ranking.counts) == {5: 1, 6: 0}
 
@@ -354,26 +354,35 @@ def test_issue_63_the_compiled_engine_is_not_implemented_in_0_1():
     with pytest.raises(NotImplementedError, match=r"compiled engine.*0\.3") as err:
         _engine.resolve("compiled")
     assert not isinstance(err.value, ValueError)
-    with pytest.raises(ValueError, match="naive") as err:
+    with pytest.raises(ValueError, match="numpy") as err:
         _engine.resolve("fast")
     assert not isinstance(err.value, NotImplementedError)
 
 
 def test_the_compiled_engine_with_a_custom_step_names_the_step():
-    with pytest.raises(ValueError, match=r"test_engine:house_rule.*naive engine only"):
+    with pytest.raises(ValueError, match=r"test_engine:house_rule.*NumPy engine only"):
         _engine.resolve("compiled", custom=[house_rule])
-    engine = ds.engine.naive(filter_step=house_rule)
-    with pytest.raises(ValueError, match=r"test_engine:house_rule.*naive engine only"):
+    engine = ds.engine.numpy(filter_step=house_rule)
+    with pytest.raises(ValueError, match=r"test_engine:house_rule.*NumPy engine only"):
         _engine.resolve("compiled", custom=engine.custom)
 
 
-def test_resolve_gives_the_naive_engine():
-    engine = _engine.resolve("naive")
-    assert isinstance(engine, ds.engine.NaiveEngine)
-    assert engine.to_dict() == ds.engine.naive().to_dict()
-    mine = ds.engine.naive(score_step=flat)
+def test_resolve_gives_the_numpy_engine():
+    engine = _engine.resolve("numpy")
+    assert isinstance(engine, ds.engine.NumpyEngine)
+    assert engine.to_dict() == ds.engine.numpy().to_dict()
+    mine = ds.engine.numpy(score_step=flat)
     assert _engine.resolve(mine) is mine
-    with pytest.raises(ValueError, match="naive"):
+    with pytest.raises(ValueError, match="numpy"):
         _engine.resolve("fast")
     with pytest.raises(TypeError, match="engine is"):
         _engine.resolve(3)
+
+
+def test_issue_61_the_engine_is_numpy_and_naive_is_not_an_alias():
+    # Oracle: the user's decision of 2026-12-18 (D46): renamed before 0.1.0, no alias.
+    assert ds.engine.numpy is not np and callable(ds.engine.numpy)
+    assert ds.engine.numpy().name == "numpy"
+    assert not hasattr(ds.engine, "naive") and not hasattr(ds.engine, "NaiveEngine")
+    with pytest.raises(ValueError, match=r"engine is 'numpy', 'compiled'.*not 'naive'"):
+        _engine.resolve("naive")

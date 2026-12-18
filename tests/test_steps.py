@@ -1,4 +1,4 @@
-"""The five steps of the naive engine: custom ones, the protocol and the records (design §6.3).
+"""The five steps of the NumPy engine: custom ones, the protocol and the records (design §6.3).
 
 Oracles: the package's own steps, for custom steps that reimplement one as a plain
 function or a subclass (equivalent inputs); `hashlib` on the exact source text a test
@@ -40,7 +40,7 @@ STAGE3 = {"score_step": ds.steps.RSS(), "keep_step": ds.steps.TopN()}
 def run(mom, **steps):
     # A custom enumeration may have no count(ctx), which needs allow_large (#52).
     allow = "enumerate_step" in steps
-    return ds.engine.naive(**(STAGE3 | steps))(mom, k=(1, 4), top=8, allow_large=allow)
+    return ds.engine.numpy(**(STAGE3 | steps))(mom, k=(1, 4), top=8, allow_large=allow)
 
 
 def assert_same(ranking, reference, exact=True):
@@ -199,8 +199,8 @@ class FamiliesByHand(ds.steps.Keep):
     ids=["score", "keep", "both"],
 )
 def test_a_custom_step_that_reimplements_ebic_or_families_gives_the_default_list(mom, steps):
-    reference = ds.engine.naive()(mom, k=(1, 4), top=6, variants=2)
-    ranking = ds.engine.naive(**steps)(mom, k=(1, 4), top=6, variants=2)
+    reference = ds.engine.numpy()(mom, k=(1, 4), top=6, variants=2)
+    ranking = ds.engine.numpy(**steps)(mom, k=(1, 4), top=6, variants=2)
     assert ranking.idx == reference.idx
     np.testing.assert_allclose(ranking.score, reference.score, rtol=1e-12)
 
@@ -220,20 +220,20 @@ def test_a_subset_enumerated_many_times_is_kept_once(mom):
 
 
 def test_the_default_engine_is_the_defaults_put_together(mom):
-    explicit = ds.engine.naive(
+    explicit = ds.engine.numpy(
         enumerate_step=ds.steps.Combinations(),
         filter_step=ds.steps.Rules(),
         fit_step=ds.steps.OLS(),
         score_step=ds.steps.EBIC(gamma=0.5),
         keep_step=ds.steps.Families(),
     )
-    assert explicit.to_dict() == ds.engine.naive().to_dict()
-    assert_same(explicit(mom, k=(1, 4), top=8), ds.engine.naive()(mom, k=(1, 4), top=8))
+    assert explicit.to_dict() == ds.engine.numpy().to_dict()
+    assert_same(explicit(mom, k=(1, 4), top=8), ds.engine.numpy()(mom, k=(1, 4), top=8))
 
 
 def test_a_keep_step_starts_each_search_afresh(mom):
     keep = KeepAll()
-    engine = ds.engine.naive(keep_step=keep)
+    engine = ds.engine.numpy(keep_step=keep)
     first = engine(mom, k=(1, 4), top=8)
     second = engine(mom, k=(1, 4), top=8)
     assert keep.rows == []  # the engine worked on its own copy
@@ -248,7 +248,7 @@ def test_a_keep_step_starts_each_search_afresh(mom):
         return batch.rss
 
     with pytest.raises(RuntimeError, match="part-way"):
-        ds.engine.naive(score_step=fails_late, keep_step=keep)(mom, k=(1, 4), top=8)
+        ds.engine.numpy(score_step=fails_late, keep_step=keep)(mom, k=(1, 4), top=8)
     assert calls == [1, 2, 3] and keep.rows == []  # nothing of the failed search stays
     assert_same(engine(mom, k=(1, 4), top=8), first)
 
@@ -275,7 +275,7 @@ def test_later_steps_see_only_the_rows_the_filter_and_the_fit_kept():
             seen["keep"].append(batch)
             super().__call__(batch, ctx)
 
-    ds.engine.naive(filter_step=even_first, fit_step=spy_fit, keep_step=Spy())(mom, k=3, top=100)
+    ds.engine.numpy(filter_step=even_first, fit_step=spy_fit, keep_step=Spy())(mom, k=3, top=100)
     # One batch of every subset; then the rescoring's batch of the kept ones.
     (enumerated,) = seen["filter"]
     every = np.array(list(itertools.combinations(range(5), 3)))
@@ -317,7 +317,7 @@ def test_the_context_holds_the_moments_and_the_terms_as_arrays():
         yield from ()
 
     # Signs on series of several terms need one_per_base (design §7.2).
-    engine = ds.engine.naive(enumerate_step=spy)
+    engine = ds.engine.numpy(enumerate_step=spy)
     engine(mom, k=(1, 2), rules=[ds.one_per_base()], top=4, seed=3, allow_large=True)
     ctx = seen[0]
     assert isinstance(ctx.rules, ds.rules.RuleSet) and ctx.rules.one_per_base
@@ -367,7 +367,7 @@ def test_issue_46_a_custom_step_reads_the_signs_in_force():
         ds.sign("b", 1, chain="diff(lag=1)"),
         ds.exclude("c"),
     ]
-    ds.engine.naive(filter_step=spy)(mom, k=1, rules=rules, top=4)
+    ds.engine.numpy(filter_step=spy)(mom, k=1, rules=rules, top=4)
     # terms: a[t], diff(a)[t], b[t], diff(b)[t], c[t], diff(c)[t]
     want = {
         ("a", ""): -1,
@@ -435,7 +435,7 @@ def test_a_step_that_returns_the_wrong_thing_is_named(mom, steps, match):
     with pytest.raises(
         (TypeError, ValueError), match=rf"{kind} step .*{match}|{match}.*{kind} step"
     ):
-        ds.engine.naive(**steps)(mom, k=2, top=3, allow_large=True)
+        ds.engine.numpy(**steps)(mom, k=2, top=3, allow_large=True)
 
 
 @pytest.mark.parametrize(
@@ -450,7 +450,7 @@ def test_a_step_that_returns_the_wrong_thing_is_named(mom, steps, match):
 )
 def test_a_step_of_the_wrong_kind_is_refused(steps, match):
     with pytest.raises(TypeError, match=match):
-        ds.engine.naive(**steps)
+        ds.engine.numpy(**steps)
 
 
 # --- records -----------------------------------------------------------------------------
@@ -478,7 +478,7 @@ def module(tmp_path, monkeypatch):
 
 
 def test_the_default_steps_are_recorded_by_name_and_parameters():
-    assert ds.engine.naive().to_dict() == {
+    assert ds.engine.numpy().to_dict() == {
         "steps": [
             {"step": "enumerate", "name": "Combinations", "params": {}},
             {"step": "filter", "name": "Rules", "params": {}},
@@ -488,21 +488,21 @@ def test_the_default_steps_are_recorded_by_name_and_parameters():
         ],
         "replayable": True,
     }
-    stage3 = ds.engine.naive(**STAGE3).to_dict()["steps"][3:]
+    stage3 = ds.engine.numpy(**STAGE3).to_dict()["steps"][3:]
     assert stage3 == [
         {"step": "score", "name": "RSS", "params": {}},
         {"step": "keep", "name": "TopN", "params": {}},
     ]
-    engine = ds.engine.naive(enumerate_step=ds.steps.Combinations(), batch=3)
+    engine = ds.engine.numpy(enumerate_step=ds.steps.Combinations(), batch=3)
     # The batch size depends on the machine, not the search: it is not recorded.
-    assert engine.to_dict() == ds.engine.naive().to_dict()
+    assert engine.to_dict() == ds.engine.numpy().to_dict()
     assert engine.custom == ()
 
 
 def test_a_custom_function_is_recorded_by_qualified_name_and_source_hash(module):
     first = SOURCE.index("def tagged_score")
     text = SOURCE[first : SOURCE.index("class Shrunk")].rstrip("\n") + "\n"
-    engine = ds.engine.naive(score_step=module.tagged_score)
+    engine = ds.engine.numpy(score_step=module.tagged_score)
     record = engine.to_dict()
     assert record["replayable"] is False
     assert record["steps"][3] == {
@@ -510,7 +510,7 @@ def test_a_custom_function_is_recorded_by_qualified_name_and_source_hash(module)
         "custom": "custom_steps_mod:tagged_score",
         "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
     }
-    assert record["steps"][:3] == ds.engine.naive().to_dict()["steps"][:3]
+    assert record["steps"][:3] == ds.engine.numpy().to_dict()["steps"][:3]
     assert engine.custom == (module.tagged_score,)
 
 
@@ -538,19 +538,19 @@ class Shifted(ds.steps.OLS):
 def test_a_custom_subclass_is_recorded_with_its_to_dict(mom):
     import inspect
 
-    record = ds.engine.naive(fit_step=Ridge(0.5)).to_dict()["steps"][2]
+    record = ds.engine.numpy(fit_step=Ridge(0.5)).to_dict()["steps"][2]
     assert record == {
         "step": "fit",
         "custom": f"{__name__}:Ridge",
         "sha256": hashlib.sha256(inspect.getsource(Ridge).encode("utf-8")).hexdigest(),
         "params": {"lam": 0.5},
     }
-    record = ds.engine.naive(fit_step=Shifted()).to_dict()
+    record = ds.engine.numpy(fit_step=Shifted()).to_dict()
     assert record["replayable"] is False
     assert record["steps"][2]["custom"] == f"{__name__}:Shifted"
     assert record["steps"][2]["params"] == {"shift": 1}
-    ranking = ds.engine.naive(fit_step=Ridge(0.0))(mom, k=2, top=5)
-    assert_same(ranking, ds.engine.naive()(mom, k=2, top=5), exact=False)
+    ranking = ds.engine.numpy(fit_step=Ridge(0.0))(mom, k=2, top=5)
+    assert_same(ranking, ds.engine.numpy()(mom, k=2, top=5), exact=False)
 
 
 def test_a_step_without_readable_source_is_recorded_without_a_hash():
@@ -558,7 +558,7 @@ def test_a_step_without_readable_source_is_recorded_without_a_hash():
     exec(compile("def made(batch, ctx):\n    return batch.rss\n", "<made>", "exec"), namespace)
     made = namespace["made"]
     made.__module__ = "somewhere"
-    record = ds.engine.naive(score_step=made).to_dict()
+    record = ds.engine.numpy(score_step=made).to_dict()
     assert record["steps"][3] == {"step": "score", "custom": "somewhere:made", "sha256": None}
     assert record["replayable"] is False
 
@@ -580,7 +580,7 @@ class KeepEverything(ds.steps.Keep):
 
 
 def test_the_base_shortlist_keeps_every_rescored_subset(mom):
-    ranking = ds.engine.naive(keep_step=KeepEverything())(mom, k=(1, 2), top=1)
+    ranking = ds.engine.numpy(keep_step=KeepEverything())(mom, k=(1, 2), top=1)
     assert len(ranking) == 8 + 28
     assert sorted(ranking.idx) == sorted(
         [(j,) for j in range(8)] + list(itertools.combinations(range(8), 2))
@@ -588,14 +588,14 @@ def test_the_base_shortlist_keeps_every_rescored_subset(mom):
 
 
 def test_an_enumeration_may_return_any_iterable_and_empty_batches(mom):
-    lists = ds.engine.naive(
+    lists = ds.engine.numpy(
         enumerate_step=lambda ctx: [np.empty((0, ctx.k), int), np.array([[0, 1]])]
     )
     assert lists(mom, k=2, top=3, allow_large=True).idx == ((0, 1),)
 
 
 def test_a_filter_that_admits_nothing_gives_an_empty_ranking(mom):
-    ranking = ds.engine.naive(filter_step=lambda b, c: np.zeros(len(b.idx), bool))(mom, k=(1, 2))
+    ranking = ds.engine.numpy(filter_step=lambda b, c: np.zeros(len(b.idx), bool))(mom, k=(1, 2))
     assert len(ranking) == 0 and ranking.idx == () and ranking.score.shape == (0,)
     assert dict(ranking.counts) == {1: 8, 2: 28}
 
@@ -638,12 +638,12 @@ class UnfinishedKeep(ds.steps.Keep):
 )
 def test_a_keep_step_that_hands_back_the_wrong_thing_is_named(mom, steps, error, match):
     with pytest.raises(error, match=match):
-        ds.engine.naive(**steps)(mom, k=2, top=3, allow_large=True)
+        ds.engine.numpy(**steps)(mom, k=2, top=3, allow_large=True)
 
 
 def test_steps_and_engines_describe_themselves(mom):
-    engine = ds.engine.naive(fit_step=Ridge(0.5), batch=7)
-    assert engine.batch == 7 and engine.name == "naive"
+    engine = ds.engine.numpy(fit_step=Ridge(0.5), batch=7)
+    assert engine.batch == 7 and engine.name == "numpy"
     assert (
         dict(engine.steps)["fit"].name == "Ridge" and repr(engine.steps["fit"]) == "Ridge(lam=0.5)"
     )
@@ -651,7 +651,7 @@ def test_steps_and_engines_describe_themselves(mom):
     assert f"fit_step={__name__}:Ridge" in repr(engine) and "enumerate_step=Combinations()" in repr(
         engine
     )
-    ranking = ds.engine.naive(fit_step=Ridge(0.5), keep_step=ds.steps.TopN())(mom, k=(1, 2), top=2)
+    ranking = ds.engine.numpy(fit_step=Ridge(0.5), keep_step=ds.steps.TopN())(mom, k=(1, 2), top=2)
     assert repr(ranking) == "<Ranking of 4 subsets, sizes [1, 2]>"
     with pytest.raises(TypeError):
         engine.steps["fit"] = None
@@ -668,7 +668,7 @@ def test_issue_51_a_row_repeating_a_required_term_is_the_enumerate_steps_error(m
     def again(ctx):
         return iter([np.array([[required]])])
 
-    engine = ds.engine.naive(enumerate_step=again)
+    engine = ds.engine.numpy(enumerate_step=again)
     with pytest.raises(
         ValueError, match=r"enumerate step .*again gave a subset holding a term twice"
     ):
@@ -687,7 +687,7 @@ def test_issue_51_a_position_out_of_range_is_named_at_p(mom, position):
         ValueError,
         match=rf"enumerate step .*outside gave position {position}, not a candidate's, 0 to 7",
     ):
-        ds.engine.naive(enumerate_step=outside)(mom, k=2, allow_large=True)
+        ds.engine.numpy(enumerate_step=outside)(mom, k=2, allow_large=True)
 
 
 class KeptOutside(KeepEverything):
@@ -707,4 +707,4 @@ class KeptTwice(KeepEverything):
 def test_issue_51_the_rescorings_checks_name_the_keep_step(mom, keep, match):
     # A kept row out of range or holding a term twice is the keep step's bug.
     with pytest.raises(ValueError, match=rf"the keep step .*{type(keep).__name__} {match}"):
-        ds.engine.naive(keep_step=keep)(mom, k=2)
+        ds.engine.numpy(keep_step=keep)(mom, k=2)

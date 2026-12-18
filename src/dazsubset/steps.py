@@ -1,4 +1,4 @@
-"""The five replaceable steps of the naive engine (design §6.3).
+"""The five replaceable steps of the NumPy engine (design §6.3).
 
 Base classes: `Enumerate`, `Filter`, `Fit`, `Score` and `Keep`. A step is any callable
 with its step's signature, a plain function or an instance of a subclass; a keep step
