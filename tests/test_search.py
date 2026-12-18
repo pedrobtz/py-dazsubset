@@ -227,7 +227,7 @@ def test_without_an_interrupt_the_same_search_is_complete(tmp_path):
     res.save(tmp_path / "search.json")
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "search.json",
-        f"search.results.{res.search['results']['format']}",
+        f"search.json.results.{res.search['results']['format']}",
     ]
 
 
