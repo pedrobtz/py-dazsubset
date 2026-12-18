@@ -21,6 +21,7 @@ import pytest
 import rulebrute
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
+from spaces import frame_of, space_of
 from test_attrition import _unsure
 from test_criteria import statsmodels_fit, tau
 from test_families import ranked
@@ -282,6 +283,66 @@ def test_each_reason_says_why_with_the_numbers():
     if "max_vif" in seen:
         assert seen["max_vif"].rule is rules[2]
         assert "has a VIF of" in seen["max_vif"].reason
+
+
+def _four_columns(seed, x2, n=60):
+    """x0, x1, x3 independent standard normal draws, and x2 made from them by `x2`."""
+    rng = np.random.default_rng(seed)
+    X = rng.standard_normal((n, 4))
+    X[:, 2] = x2(X)
+    y = X @ np.array([1.0, -0.5, 0.3, 0.8]) + rng.standard_normal(n)
+    return frame_of(X, y, np.empty((n, 0)))
+
+
+def test_issue_48_max_vif_names_the_term_of_the_largest_vif_and_its_value():
+    # In [x0, x1, x2] with x2 = x1 + 0.3 noise, x1 and x2 have VIFs near 12 and x0 near
+    # 1: the reason must name the largest (argmin would name x0). Oracle: statsmodels'
+    # variance_inflation_factor through rulebrute.vifs.
+    df = _four_columns(48, lambda X: X[:, 1] + 0.3 * X[:, 3])
+    df = df.drop(columns="x3")
+    rules = [ds.max_vif(5.0)]
+    res = ds.search(space_of(0), df, (1, 3), rules=rules, top=1)
+    model = (0, 1, 2)
+    vif = rulebrute.vifs(rulebrute.Space.of(res.moments), model)
+    assert max(vif) > 5.0 and min(vif) < 1.5
+    worst = int(np.argmax(vif))
+    e = res.explain(["x0[t]", "x1[t]", "x2[t]"])
+    assert (e.status, e.rejected_by, e.rule) == ("rejected", "max_vif", rules[0])
+    name = res.moments.terms[model[worst]].name
+    assert e.reason == f"{name} has a VIF of {vif[worst]:.6g}, above max_vif(5)"
+
+
+def test_issue_48_collinear_names_the_first_term_below_tol_and_its_pivot():
+    # In [x0, x2, x3] with x2 = x0 + b z, z orthogonal to the constant and x0, and
+    # 1 - R² of x2 on them 5e-9: the pivot test refuses x2, the middle term (the
+    # last, [-1], would name x3, whose pivot follows a refused one). Oracle: 1 - R² of
+    # x2 on [1, x0] by least squares.
+    target = 5e-9
+
+    def x2(X):
+        n = len(X)
+        x0 = (X[:, 0] - X[:, 0].mean()) / X[:, 0].std()
+        Z = np.column_stack([np.ones(n), x0])
+        z = X[:, 1] - Z @ np.linalg.lstsq(Z, X[:, 1], rcond=None)[0]
+        z /= z.std()
+        return X[:, 0] + X[:, 0].std() * math.sqrt(target / (1 - target)) * z
+
+    df = _four_columns(49, x2).drop(columns="x1")
+    res = ds.search(space_of(0), df, (1, 3), top=1)
+    names = [t.name for t in res.moments.terms]
+    assert names == ["x0[t]", "x2[t]", "x3[t]"]
+    X = res.moments.bound.X.to_numpy()
+    Z = np.column_stack([np.ones(len(X)), X[:, 0]])
+    r = X[:, 1] - Z @ np.linalg.lstsq(Z, X[:, 1], rcond=None)[0]
+    deficit = float(r @ r / ((X[:, 1] - X[:, 1].mean()) @ (X[:, 1] - X[:, 1].mean())))
+    assert deficit == pytest.approx(target, rel=1e-4)
+    e = res.explain(names)
+    assert (e.status, e.rejected_by, e.rule) == ("rejected", "collinear", None)
+    head = "its terms are collinear: x2[t]'s pivot, 1 - R² on the terms before it, is "
+    assert e.reason.startswith(head)
+    assert e.reason.endswith(", below 1e-08 (design §5.3)")
+    shown = float(e.reason[len(head) :].split(",")[0])
+    assert shown == pytest.approx(deficit, rel=5e-3)  # printed to 3 digits
 
 
 def test_a_declared_sign_has_no_rule_and_a_sign_rule_is_named():
