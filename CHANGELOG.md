@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
 ## 0.1.0 (2026-12-18)
 
 The first release. `dazsubset` searches small linear regressions for
