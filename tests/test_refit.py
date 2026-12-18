@@ -810,3 +810,17 @@ def test_issue_42_the_export_s_parity_failure_is_a_refit_error_naming_the_terms(
         ds.finalists(mom, df, ranking.leaders())
     assert "x1[t]" in err.value.terms
     assert isinstance(err.value.__cause__, dm.ValidationError)
+
+
+def test_issue_54_to_statsmodels_returns_a_copy():
+    # Changing the returned results changed what compare() showed later.
+    space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0, 1]})
+    df = frame(3, ["y", "a", "b"], n=40)
+    res = ds.search(space, df, 1, top=2)
+    before = res.compare(res[0], res[1])
+    sm_fit = res[0].to_statsmodels()
+    assert sm_fit is not res[0].to_statsmodels()
+    sm_fit._results.params[:] = 99.0  # the arrays behind params and the design
+    sm_fit.model.exog[:] = 0.0
+    assert (res[0].to_statsmodels().params != 99.0).all()
+    pd.testing.assert_frame_equal(res.compare(res[0], res[1]), before)

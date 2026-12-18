@@ -19,6 +19,7 @@ against the frame through the target chain and `to_statsmodels` gives back.
 
 from __future__ import annotations
 
+import copy
 import math
 import numbers
 from collections.abc import Mapping, Sequence
@@ -211,9 +212,15 @@ class Finalist:
         The design matrix is ``const``, the fixed terms and the finalist's terms, named
         as the search names them and indexed by the sample's periods. Its
         ``cov_params()`` is statsmodels' made symmetric, ``(C + C')/2``, the matrix
-        the file holds (design §10.1, D35). The same object is returned on each call.
+        the file holds (design §10.1, D35).
+
+        Returns
+        -------
+        statsmodels.regression.linear_model.RegressionResultsWrapper
+            A deep copy on each call (#54), so changing it changes neither the
+            finalist nor what `ds.SearchResult.compare` shows.
         """
-        return self._result
+        return copy.deepcopy(self._result)
 
     def to_dazmodel(
         self, name: str | None = None, *, provenance: Mapping[str, Any] | None = None
