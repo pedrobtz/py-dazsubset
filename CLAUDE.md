@@ -173,7 +173,10 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `target`, `fixed`, `terms` (`Term`), `sample` (`Sample`), `X`, `y`, `F`,
   `frame` and `sample_cost()`. It finds each column's periods by
   arithmetic first, then computes the columns with `dazmodel`'s chains on
-  exactly the levels the sample and holdout read.
+  exactly the levels the sample and holdout read. It refuses two terms of
+  one name (#44) and a target constant on the sample (#43); `constant`
+  and `CONSTANT` (2^16 ε of a column's size, D37) say what constant
+  means, for the moments too.
 - `_dazmodel.py`: the only module that calls private `dazmodel`
   functions (the equation's term spelling and the target-chain
   correction), until Q17 makes them public.
@@ -224,7 +227,9 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   refit of each entry (statsmodels OLS of the bound `y` on `const`, `F`
   and the subset's columns, HAC with `newey_west(n)` lags by default),
   `check_rss` against `stage1_rss` (the OLS fit from the moments, whatever
-  the fit step) with `rounding_scale` (D36), and the export by `dm.from_statsmodels` with
+  the fit step) with `rounding_scale` (D36), and the export by
+  `dm.from_statsmodels` (its parity failure on the fitted values a
+  `RefitError` too; `refits` goes on past a failure, D40) with
   `expected_sign`, `fit.score` and `provenance`; `Finalist` holds the
   results and the model (`to_dazmodel(name=, provenance=)` rebuilds it
   through `Model.from_dict`).
@@ -234,13 +239,16 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   pyarrow imports), `sha256`, `count` (τ_k as JSON holds it).
 - `_search.py`: `search(...)`, which checks the arguments, binds, hashes
   the inputs, runs `_run` under `_Interrupt` (a SIGINT handler in the
-  main thread during the batches only) and refits `ranking.leaders()`;
+  main thread during the batches only) and refits `ranking.leaders()`,
+  a failed refit going to `refit_errors` with a `RuntimeWarning` (D40);
   `SearchResult` (tables, `explain` through `_rules.first_structural`
   then `_engine.judge`, the set block, `save` serialising the file in
-  memory before writing the sidecar and then the file) and
+  memory, then writing the sidecar, `<file name>.results.<format>`, and
+  the file to temporaries and moving both into place, D39) and
   `Explanation`; `MAX_MODELS`, `dazmodel`'s 1,000 a file.
-- `_records.py`: `qualified` and `source_hash`, how a custom step or rule
-  is named and hashed.
+- `_records.py`: `qualified`, `source_hash` and `state`, how a custom step
+  or rule is named and hashed; `state` hashes what a partial, closure or
+  defaults bind (D38) and refuses a bound value that is not JSON data.
 - `_errors.py`: `CandidatesError(series=, period=)`, `RuleError(series=)`,
   `RefitError(refit=, stage1=, terms=)` (a `RuntimeError`).
 
@@ -354,8 +362,9 @@ then `test_families.ranked` and a grouping by hand); `tests/test_audit.py`
 holds golden values for the fingerprint and the search id on a frame of
 exactly representable numbers, so a change that moves either hash is
 seen. `tests/test_file.py` runs each sidecar test twice, with pyarrow
-and with it hidden from the import (`sys.modules["pyarrow"] = None`);
-pyarrow is in the dev group only. The refit's HAC covariance is
+and with it hidden from the package (`_audit._parquet` patched to give
+None: hiding the module in `sys.modules` would also break pandas, which
+has loaded pyarrow already, #32); pyarrow is in the dev group only. The refit's HAC covariance is
 symmetrised before export (#29, D35); `tests/test_refit.py` holds a case
 either side of `dazmodel`'s 1e-10 symmetry tolerance.
 
