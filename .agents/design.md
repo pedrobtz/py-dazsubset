@@ -127,6 +127,8 @@ precedent for the rules of §7.
 | Finalists refitted with HAC and written through `dm.from_statsmodels` | §10.1 | ✓ | | | |
 | Search id, attrition counts, `explain`, `res.save` with its sidecar | §10.3 | ✓ | | | |
 | Holdout scores, finalist diagnostics and finalist-only rules | §8.2 | | ✓ | | |
+| Mallows' Cp and adjusted R² as scores and table columns (D47) | §8.1 | | ✓ | | |
+| Greedy methods `method="forward"`, `"backward"`, `"seqrep"`, marked `"exhaustive": false` (Q16, D47) | §6.4 | | ✓ | | |
 | CV on the shortlist from block moments | §5.4 | | ✓ | | |
 | Search null, inclusion shares, tie groups | §8.3 | | ✓ | | |
 | `ds.replay` | §10.3 | | ✓ | | |
@@ -938,6 +940,8 @@ the first stage keeps.
 | BIC | statsmodels' definition from the Gaussian log-likelihood, K = k + 1 + f | Ranking across sizes |
 | EBIC | BIC + 2γ log τ_k | Ranking across sizes, counting the size of the search (default) |
 | AICc (0.3) | AIC + 2K(K + 1)/(n − K − 1), K = k + 2 + f (the intercept, the variance and the fixed terms) | Small samples |
+| Mallows' Cp (0.2) | RSS/σ̂² − n + 2K, σ̂² given by the caller or from the largest admissible model when it is estimable (n > its K); refused otherwise, since with p > n there is no full model to take it from | Comparison with `leaps`, a column or a score step |
+| Adjusted R² (0.2) | 1 − (RSS/(n − K))/(TSS/(n − 1)), K = k + 1 + f | A column; as a ranking it favours large models, so not a default |
 | CV RMSE (0.2) | §5.4, on the shortlist only | A column, not the ranking |
 
 - **EBIC's class size and γ.** τ_k is the number of subsets of k
@@ -1797,9 +1801,14 @@ Settled questions keep their numbers and point to their decision.
     cross-moment matrix, so a grid of ρ costs a few searches.
     Recommendation: (b) with `dazmodel`'s AR errors, (c) kept as
     possible.
-16. **Q16, spaces too large to enumerate:** a labelled heuristic (best
-    variant per series, then swaps) whose result is marked
-    `"exhaustive": false`, or only the refusal of §6.4.
+16. **Q16, spaces too large to enumerate:** settled toward greedy
+    methods through `ds.search(method=)` (D47, 2026-12-18): `"forward"`,
+    `"backward"` and `"seqrep"` (sequential replacement, as
+    `leaps::regsubsets`), applying the same rules at every step and
+    marking the result `"exhaustive": false`, beside the refusal of
+    §6.4 for `method="exhaustive"`. Open for 0.2: what a greedy method's
+    shortlist holds (the path, or the best per size and family it
+    visited), and whether EBIC's τ_k still counts the class.
 17. **Q17, proposals to `py-dazmodel`:** a public
     `dm.term_name(series, chain, lag)` so every producer spells terms
     alike (§7.1), and a public test of whether a target chain has a
@@ -2112,6 +2121,12 @@ Each decision has its date and, where it came from the review of
   every later fit and refit, and changing the returned statsmodels
   results changed what `compare()` showed later.
 
+- **D47 (2026-12-18), `leaps` coverage for 0.2:** Mallows' Cp and
+  adjusted R² join the criteria (§8.1) and greedy methods `forward`,
+  `backward` and `seqrep` join `method=` (Q16), all for 0.2. Reason:
+  `leaps::regsubsets` users expect them, both scores come from the same
+  moments at no extra cost, and a greedy method is the labelled answer
+  for spaces too large to enumerate; branch and bound stays rejected (D5).
 ## 16. Roadmap
 
 The order of work, with exit criteria and CI tiers, is in

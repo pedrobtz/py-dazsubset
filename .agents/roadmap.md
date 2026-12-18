@@ -660,6 +660,9 @@ No pull request closes this issue; it closes when both reviews are done.
   and prefix pruning, AICc, CV for every subset (0.3, Q2).
 - [§11](design.md#11-integration-with-dazflow): the `dazflow` plugin, a
   decision in `dazflow`'s design (Q5, Q6, Q9).
+- [§8.1](design.md#81-stage-1-scores-for-every-subset) and
+  [§14.2](design.md#142-open-questions) Q16: Mallows' Cp, adjusted R²
+  and the greedy methods `forward`, `backward` and `seqrep` (0.2, D47).
 - [§14.2](design.md#142-open-questions): Q13 to Q17.
 
 ## Blocking open questions
