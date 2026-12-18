@@ -121,7 +121,7 @@ precedent for the rules of §7.
 | --- | --- | :---: | :---: | :---: | :---: |
 | Candidates: per-series chains and lags, tags, signs, fixed terms | §7.1 | ✓ | | | |
 | One common sample, `space.bind(df).sample_cost()` | §5.2 | ✓ | | | |
-| Naive engine from replaceable steps, pivot collinearity | §5.3, §6.1, §6.3 | ✓ | | | |
+| NumPy engine from replaceable steps, pivot collinearity | §5.3, §6.1, §6.3 | ✓ | | | |
 | Rules `require`, `exclude`, `one_per_base`, `at_least`, `at_most`, `max_abs_corr`, `max_vif`, signs | §7.2 | ✓ | | | |
 | BIC and EBIC; families; reference rows | §8.1 | ✓ | | | |
 | Finalists refitted with HAC and written through `dm.from_statsmodels` | §10.1 | ✓ | | | |
@@ -335,7 +335,7 @@ nothing beyond the Cholesky step, so the O(k²) update of §6.2 stands.
 The default candidate space produces exact collinearity: `x[t]`,
 `x[t-1]` and `diff(x, lag=1)[t]` are linearly dependent. An LU solve
 returns arbitrary coefficients for that triple without an error, and
-sign rules would then act on noise; the pivot test refuses it. The naive
+sign rules would then act on noise; the pivot test refuses it. The NumPy
 engine applies the same test through a batched Cholesky, never `solve`
 on an untested matrix.
 
@@ -388,7 +388,7 @@ SSE = M_yy − 2 θᵀ M_zy + θᵀ M_zz θ,   θ = (α̂, β̂),
 
 with the test set's moments. `gap` defaults to the periods the target's
 chain consumes, so no test target shares a level with a training
-target. The naive engine and a test that refits every fold in
+target. The NumPy engine and a test that refits every fold in
 statsmodels are the oracle.
 
 Cross-validation multiplies the cost of stage 1 by the number of folds,
@@ -403,27 +403,35 @@ blocked, expanding and arbitrary training sets. `ds.blocked`,
 
 ## 6. Search engines
 
+The method says what is searched and the engine how it is computed
+(D46). The one method of 0.1, `method="exhaustive"`, tries every subset
+the rules admit, best-subset selection as `leaps::regsubsets(method =
+"exhaustive")` names it; `set.search` and the search id record it
+(§10.2, §10.3). The engines are its implementations: the NumPy engine,
+`ds.engine.numpy()` (`engine="numpy"`, §6.1), now, and the compiled one
+(`engine="compiled"`, §6.2) in 0.3.
+
 The engines implement one interface: they take the moments, the
 candidate metadata and the rules, and return the same ranked subsets;
 they differ only in speed. Each returns its top N plus a margin, and
 the final order comes from one rescoring routine in Python, with ties
 within a relative 1e-10 broken by lexicographic index. Two engines may
 differ only when the N-th and (N+1)-th scores are within that
-tolerance, and the tests allow for it. The naive engine is the
+tolerance, and the tests allow for it. The NumPy engine is the
 reference the compiled one is tested against. Stage 3 settled the tie
 rule and the rescoring (§6.3, "Settled").
 
 | Engine | Implementation | Enumeration | Cost per subset | Target, k = 5, one core | Role |
 | --- | --- | --- | --- | --- | --- |
-| `naive` | NumPy, batched Cholesky | Base first (§6.4), batches of 10^5 to 10^6 | O(k³) | ≥ 1 M subsets/s | Reference, custom steps (§6.3), no build step |
+| `numpy` | NumPy, batched Cholesky | Base first (§6.4), batches of 10^5 to 10^6 | O(k³) | ≥ 1 M subsets/s | Reference, custom steps (§6.3), no build step |
 | `compiled` | C or Rust kernel, multithreaded (0.3) | Depth-first prefix tree, incremental Cholesky | O(k²) amortised | ≥ 20 M subsets/s | Default once it exists |
 
-### 6.1 Naive engine
+### 6.1 NumPy engine
 
 The reference implementation is a few lines around one batched solve:
 
 ```python
-def search_naive(G, c, s, n, k, top=50, batch=500_000, tol=1e-8):
+def search_numpy(G, c, s, n, k, top=50, batch=500_000, tol=1e-8):
     best = TopN(top)
     for idx in subsets(G.shape[0], k, batch):           # (B, k), built in NumPy
         Gs = G[idx[:, :, None], idx[:, None, :]]        # (B, k, k), diagonal ≤ n
@@ -462,12 +470,12 @@ current prefix. Each step appends one column to a Cholesky factor of
   callable from Python (cffi), R (`.Call`) and Julia. A Rust kernel
   through PyO3 and extendr gives the same reach with safer concurrency
   (rayon). Recommendation: Rust with an `extern "C"` surface (Q2).
-- Where no wheel exists for a platform, the naive engine still works.
+- Where no wheel exists for a platform, the NumPy engine still works.
 
 ### 6.3 Custom searches
 
 Added 2026-12-17: model developers want to try their own enumeration,
-fit, criterion or shortlist without writing a kernel, so the naive engine
+fit, criterion or shortlist without writing a kernel, so the NumPy engine
 is made of five replaceable steps.
 
 Each batch of subsets passes through the same five steps:
@@ -511,20 +519,21 @@ class Ridge(ds.steps.Fit):                        # a subclass
         beta = np.linalg.solve(Gs, cs[..., None])[..., 0]
         return ds.Fitted(beta=beta, rss=ctx.s - np.einsum("bk,bk->b", beta, cs))
 
-engine = ds.engine.naive(fit_step=Ridge(0.1), score_step=tag_penalty)
+engine = ds.engine.numpy(fit_step=Ridge(0.1), score_step=tag_penalty)
 res = ds.search(space, df, k=(2, 4), rules=rules, engine=engine)
 ```
 
 Rules for steps:
 
 - **The built-in engine is the defaults put together.**
-  `ds.engine.naive()` with no arguments is the reference engine of §6.1,
+  `ds.engine.numpy()` with no arguments is the reference engine of §6.1,
   so a custom search differs from it only in the steps it replaces, and
   the tests compare the two.
 - **Steps are vectorised and deterministic.** A step works on the whole
   batch, and any randomness comes from `ctx.rng`, so a search reruns
   from its seed. `keep` breaks ties as §6 does.
-- **Custom steps run in the naive engine only.** A custom step with
+- **Custom steps run in the NumPy engine only** (`ds.engine.numpy()`,
+  D46). A custom step with
   `engine="compiled"` is an error naming the step, never a silent
   fallback: a Python callback from a threaded kernel at 20 M leaves per
   second is not workable. `ds.custom(fn)` (§7.2) is a rule with a
@@ -542,14 +551,14 @@ Rules for steps:
 
 Settled 2026-12-17 (Stage 3), where this section left the API open:
 
-- **Where the names live.** `ds.engine.naive`, `ds.engine.NaiveEngine`
+- **Where the names live.** `ds.engine.numpy`, `ds.engine.NumpyEngine`
   and `ds.engine.Ranking`; the base classes, the defaults, `Batch` and
   `Context` in `ds.steps`; `ds.Fitted` at the top. Reason: a step's
   author imports one module for the protocol.
-- **The engine.** `ds.engine.naive(enumerate_step=, filter_step=,
+- **The engine.** `ds.engine.numpy(enumerate_step=, filter_step=,
   fit_step=, score_step=, keep_step=, batch=500_000)` (renamed
   2026-12-18, D41: `enumerate=`, `filter=`, `fit=`, `score=` and `keep=`
-  until then) gives a `NaiveEngine`, called as
+  until then) gives a `NumpyEngine`, called as
   `engine(mom, k, top=50, seed=0, allow_large=False)` (with `rules=`
   since Stage 4 and `variants=3` since Stage 5): `k` a size or a
   pair (lo, hi), both included, sizes from 1; it returns a `Ranking`
@@ -675,7 +684,7 @@ k = 3, 4 and 5 (computed 2026-12-17).
   family heaps (§8.1) then cost nothing extra, and Q3 is settled (D18).
 - **Large spaces are refused by default.** `search` counts the subsets
   the structural rules admit before it starts, and refuses a space above
-  1e9 subsets for the naive engine and 1e11 for the compiled one, naming
+  1e9 subsets for the NumPy engine and 1e11 for the compiled one, naming
   the count, unless `allow_large=True`.
 - **Guidance:** declare few variants. Each chain or lag per series
   multiplies the space by its count to the power k; a lag window per
@@ -839,7 +848,7 @@ Rules are pure data: each serialises to a small JSON object
 `"given": "none"` can be added without changing existing ids), stored
 in `set.search`, so a search reruns from its file and its data (§10.3).
 `ds.custom(fn)` is the escape hatch: `fn(batch, ctx)` returns a boolean
-mask (§6.3), it runs in the naive engine only, and the search it is in
+mask (§6.3), it runs in the NumPy engine only, and the search it is in
 is not replayable from the file alone.
 
 Settled 2026-12-17 (Stage 4), where this section left the API open:
@@ -1160,7 +1169,7 @@ terms to k = 4 gives 6).
 | **At most two changes** | | **51,227** |
 
 Both are small: the neighbourhood is enumerated directly (a custom
-`enumerate` step, §6.3, in the naive engine) and scored from the same
+`enumerate` step, §6.3, in the NumPy engine) and scored from the same
 moments as a full search. Every other rule still applies, so a swap that
 breaks a sign or the correlation limit is not a challenger. A `keep`
 list names incumbent terms that may not be dropped, such as one a
@@ -1369,7 +1378,8 @@ Settled 2026-12-17 (Stage 7), D34:
   §8.3's tie groups (0.2). `full_results` names the sidecar beside the
   file; `save` writes it, and `to_modelset`, which has no path, does
   not.
-- **`set.search`** (hashed): `id`; `inputs`, the document the search id
+- **`set.search`** (hashed): `id`; `method`, `"exhaustive"` (D46), as
+  `inputs` holds it; `inputs`, the document the search id
   hashes (§10.3, "Settled"); `replayable`; `n`; `tau`, τ_k by size (an
   integer below 2^53, a float from there, as `dm.canonical` holds
   numbers); `counts`, `Attrition.to_dict()` by size; `finalists`, the
@@ -1379,7 +1389,7 @@ Settled 2026-12-17 (Stage 7), D34:
   the score step's record, `top` and `variants` in `inputs.ranking`.
 - **`set.run`** (unhashed): `versions` (`dazsubset`, `dazmodel`, NumPy,
   pandas, statsmodels, pyarrow or null, and Python), `engine`, `batch`,
-  `threads` (1 for the naive engine), `started` (UTC, to the second),
+  `threads` (1 for the NumPy engine), `started` (UTC, to the second),
   `seconds`, `evaluated` (the subsets enumerated) and `platform`.
   `dazmodel` keeps a key of `set` it does not know, and does not hash
   it.
@@ -1423,9 +1433,10 @@ Settled 2026-12-17 (Stage 7), D34:
 Settled 2026-12-17 (Stage 7), D34:
 
 - **The inputs** the search id hashes, which `set.search.inputs` holds,
-  are `{"format": "dazsubset.search/1", "data", "candidates", "rules",
-  "steps", "k", "ranking", "sample", "tol", "seed", "maxlags", "null"}`:
-  the fingerprint; `Candidates.to_dict()` (target and chain, candidates,
+  are `{"format": "dazsubset.search/1", "method", "data", "candidates",
+  "rules", "steps", "k", "ranking", "sample", "tol", "seed", "maxlags",
+  "null"}`: the method (`"exhaustive"`, added 2026-12-18, D46); the
+  fingerprint; `Candidates.to_dict()` (target and chain, candidates,
   fixed terms, holdout); the rules' and the steps' records (§6.3, §7.2);
   `[lo, hi]`; `{"top", "variants"}`; `Sample.to_dict()`; the pivot
   tolerance; the seed; the refits' HAC lags; and the null. `tol` and
@@ -1563,7 +1574,8 @@ res = ds.search(
     rank="ebic",            # or ds.ebic(gamma=0.5), "bic"
     top=50,                 # families kept, refitted and diagnosed
     variants=3,             # members kept per family
-    engine="naive",         # "naive" | "compiled" | ds.engine.naive(...)
+    method="exhaustive",    # what is searched: every subset the rules admit
+    engine="numpy",         # how: "numpy" | "compiled" | ds.engine.numpy(...)
     seed=1,
 )
 
@@ -1590,21 +1602,27 @@ that cannot be saved.
 Settled 2026-12-17 (Stage 7), D33, where this section left the API open:
 
 - **`ds.search(space, df, k, *, rules=None, rank=None, top=50,
-  variants=3, engine="naive", seed=0, allow_large=False, maxlags=None,
+  variants=3, engine="numpy", seed=0, allow_large=False, maxlags=None,
   progress=None)`** returns a `ds.SearchResult`. `rank=None` is the
-  engine's own score step, EBIC with γ 0.5 for `"naive"`; `"ebic"`,
+  engine's own score step, EBIC with γ 0.5 for `"numpy"`; `"ebic"`,
   `"bic"`, `ds.ebic(gamma=)` and `ds.bic()` replace it; any other value
   is refused, and so is `rank` with an engine given its own score step,
-  as §6.3's `ds.engine.naive(fit_step=..., score_step=...)` is. `maxlags` is the
+  as §6.3's `ds.engine.numpy(fit_step=..., score_step=...)` is. `maxlags` is the
   refits' HAC lags (§10.1). The `ds.custom` rules reach the choice of
   engine, so `engine="compiled"` names one (§6.3); the search is
   replayable only when neither a step nor a rule is custom.
   Amended 2026-12-18: `engine=` keeps its name, the engine's steps are
-  `ds.engine.naive(enumerate_step=, ..., keep_step=)`, the rules'
+  `ds.engine.numpy(enumerate_step=, ..., keep_step=)`, the rules'
   constructors take `value`, and the lower-level calls take `mom` (D41);
   an uncounted size needs `allow_large`, and a size without residual or a
   search with no subset is refused before the first batch (D42);
   `engine="compiled"` is a `NotImplementedError` (D44).
+  Amended 2026-12-18 (D46): `method="exhaustive"`, keyword-only, after
+  `progress`, the only value in 0.1 (any other is a `ValueError` naming
+  it, checked before the frame is bound), recorded in `set.search` and
+  hashed into the search id; the engine is `"numpy"`, the NumPy engine
+  `ds.engine.numpy()` (class `NumpyEngine`), which was `"naive"`,
+  `ds.engine.naive()` and `NaiveEngine`, with no alias.
 - **The finalists** are the best members of the kept families (§8.2),
   refitted by `ds.finalists`; under a keep step without families, the
   first `top` of the list.
@@ -1644,7 +1662,7 @@ Lower-level pieces are public for other front ends:
 
 ```python
 mom = ds.moments(space, df)                      # block moments and metadata
-top = ds.engine.naive()(mom, k=4, rules=rules, top=100)
+top = ds.engine.numpy()(mom, k=4, rules=rules, top=100)
 fin = ds.finalists(mom, df, top.leaders(), rules=rules)   # refits (§10.1)
 fin[0].to_dazmodel()                              # the rank-1 finalist as a model
 ```
@@ -1667,7 +1685,7 @@ flowchart TD
     A["A pandas frame indexed by period"] --> B
     B["Candidates<br/>chains, lags, fixed terms; one common sample"] --> C
     C["Block moments<br/>once, plus folds from blocks"] --> D
-    D["Search engine<br/>naive or compiled; rules and pivot prune"] --> E
+    D["Search engine<br/>NumPy or compiled; rules and pivot prune"] --> E
     E["Stage 1 ranking<br/>EBIC by default; top families kept"] --> F
     F["Stage 2 finalists<br/>statsmodels refit, HAC, diagnostics, holdout"] --> G
     G["dazmodel file, set.kind search<br/>finalists with the search, reviewed"] -->|"select, or extract"| H
@@ -1688,10 +1706,10 @@ Package layout:
   enumeration, Cholesky updates, pruning, family heaps, threads.
 - `dazmodel` (a separate pure-Python package): the file and scoring.
 
-Targets at the throughput of §6 (1 M subsets/s naive, 20 M subsets/s
+Targets at the throughput of §6 (1 M subsets/s NumPy, 20 M subsets/s
 compiled per core), before rules:
 
-| Space | k | Subsets | Naive, 1 core | Compiled, 1 core | Compiled, 8 cores |
+| Space | k | Subsets | NumPy, 1 core | Compiled, 1 core | Compiled, 8 cores |
 | --- | --- | ---: | ---: | ---: | ---: |
 | p = 100 | 3 | 161,700 | 0.2 s | < 0.1 s | < 0.1 s |
 | p = 100 | 4 | 3,921,225 | 4 s | 0.2 s | < 0.1 s |
@@ -1748,7 +1766,7 @@ Settled questions keep their numbers and point to their decision.
 3. **Q3, enumeration order:** settled, D18.
 4. **Q4, default ranking:** settled, D12.
 5. **Q5, the `dazflow` plugin:** a search registry in `dazflow`'s
-   `build` with `dazsubset` as a plugin, or a built-in naive search
+   `build` with `dazsubset` as a plugin, or a built-in simple search
    first (§11.3). A decision for `dazflow`'s design, now that its 0.1.0
    is out.
 6. **Q6, joint lags:** whether `dazflow`'s `explore` should hand over
@@ -2074,7 +2092,9 @@ Each decision has its date and, where it came from the review of
   `ds.finalists` and `ds.rules.ruleset` take `mom`, the spelling of §12.
   `ds.search`'s `engine=` stays: it is keyword-only, shadows no name in
   its scope, and is the word every page of the design and the guide uses
-  (§12). No shim: nothing is released. The serialised forms do not
+  (§12). Amended 2026-12-18 (D46): `engine=` now names the
+  implementation (`"numpy"`, `"compiled"` in 0.3), beside `method=`,
+  which names what is searched. No shim: nothing is released. The serialised forms do not
   change (`set.search.steps` records each step by its kind, a rule by
   its `to_dict()`), so no search id or set id moves. `enumerate` and
   `filter` shadowed builtins, `sign` its own function, and `m`, `r`, `v`
@@ -2111,6 +2131,15 @@ Each decision has its date and, where it came from the review of
   deep copy on each call. Reason: assigning `mom.bound.terms` corrupted
   every later fit and refit, and changing the returned statsmodels
   results changed what `compare()` showed later.
+- **D46 (2026-12-18, #61), the method and the engine are named apart:**
+  `ds.search` takes `method="exhaustive"` (keyword-only, the only value
+  in 0.1, anything else a `ValueError`), recorded in `set.search` and in
+  the `dazsubset.search/1` inputs, so every search id moved once before
+  0.1.0; the naive engine is the NumPy engine: `ds.engine.numpy()`,
+  `NumpyEngine`, `engine="numpy"` and `set.run.engine: "numpy"`, with no
+  alias for `naive`. `engine=` keeps its name (D41, amended). Reason:
+  the method is what is searched — exhaustive; the engine is how it is
+  computed — NumPy now, compiled in 0.3.
 
 ## 16. Roadmap
 

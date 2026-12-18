@@ -16,7 +16,7 @@ them through `dm.from_statsmodels` as one `dazmodel` file (RFC 0090,
 model already in production with a search around it (design §9, 0.2).
 Python 3.12+, with NumPy, pandas, statsmodels and `dazmodel`; the only
 compiled part is the search kernel `dazsubset._kernel` (0.3, C99 or
-Rust, Q2), and the naive NumPy engine, built from replaceable steps
+Rust, Q2), and the NumPy engine, built from replaceable steps
 (§6.3), works where no wheel exists. MIT. It handles no cross-sections,
 GLMs, panel models, interactions or lagged targets, does no automatic
 feature engineering, and gives a shortlist with evidence, not a final
@@ -32,7 +32,7 @@ apply and are not imported.
   is and why: scope by version (§4.1), formulation (§5), engines and
   custom steps (§6), candidates and rules (§7), ranking and validation
   (§8), challenges (§9), output and audit trail (§10), `dazflow` (§11),
-  API (§12), open questions (§14.2) and decisions (§15, D1 to D24). A
+  API (§12), open questions (§14.2) and decisions (§15, D1 to D46). A
   decision changes the design, with a dated one-line reason. It was
   adopted from RFC 0089 in `pedrobtz/packages`, which becomes a pointer
   here, and revised on 2026-12-17 after a critical review.
@@ -48,8 +48,12 @@ apply and are not imported.
 
 ## Current state
 
+Names (#61, 2026-12-18, D46): `ds.search(method="exhaustive")`, the
+only method of 0.1, recorded in `set.search` and hashed into the search
+id (which moved every id once); the naive engine renamed the NumPy
+engine (`ds.engine.numpy()`, `NumpyEngine`, `engine="numpy"`), no alias.
 Review suggestions (#51 to #63, 2026-12-18, D41 to D45): the public
-parameters renamed before 0.1.0 (`ds.engine.naive(enumerate_step=,
+parameters renamed before 0.1.0 (`ds.engine.numpy(enumerate_step=,
 filter_step=, fit_step=, score_step=, keep_step=)`, `value` for the
 rules' limits and `ds.sign`, `mom` for the moments), the engine's checks
 before the first batch (an uncounted size needs `allow_large`, K < n for
@@ -92,7 +96,7 @@ families (`family`, `leaders()`), n, τ_k (`tau`) and the reference rows
 design §7.2 as data (`ds.require`, ..., `ds.custom`,
 `ds.rule_from_dict`, `ds.rules`, `ds.RuleError`), applied by the engine
 (`rules=`), and the attrition counts (`Ranking.attrition`). Stage 3 (#8)
-gave the naive engine from its five steps (`ds.engine.naive`,
+gave the NumPy engine from its five steps (`ds.engine.numpy`,
 `ds.steps`, `ds.Fitted`), the size refusal, the rescoring with its tie
 rule and the step records. Stage 2 (#7) gave `ds.moments` and the fits from moments
 (`Moments`, `SubsetFit`, `BatchFit`), with the pivot test and fold
@@ -220,8 +224,9 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `count(k)` (exact, by a count over series, remembered: τ_k), `families` (for
   `Combinations`) and `verdict` (the first rule each row fails, in the
   fixed order `max_abs_corr`, custom, collinear, `max_vif`, signs).
-- `_engine.py` (public as `ds.engine`): `naive(enumerate_step=, ...,
-  keep_step=)` and `NaiveEngine` (binds the rules, `check_sizes` and
+- `_engine.py` (public as `ds.engine`): `numpy(enumerate_step=, ...,
+  keep_step=)`, the NumPy engine (a module-level `numpy` beside `import
+  numpy as np`: call the package `np` there), and `NumpyEngine` (binds the rules, `check_sizes` and
   `check_size` before the first batch: no residual, no subset at any
   size, above `LIMIT` or not counted, D42; adds the required
   terms to each row, runs each batch through the rules, a custom filter,
@@ -229,7 +234,7 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   `order`, the one tie rule); `Ranking` (with `attrition`, `aic`, `bic`,
   `family`, `leaders()`, `n`, `tau`, `reference`), `Attrition`;
   `record` for `set.search.steps`; `resolve(engine, custom=)`, the 0.1
-  refusal of `"compiled"` (`NotImplementedError`, D44). For `ds.search`: `NaiveEngine._run` (the
+  refusal of `"compiled"` (`NotImplementedError`, D44). For `ds.search`: `NumpyEngine._run` (the
   search with `progress` and a `stop` it reads before each batch, giving
   a `Run` with `complete`; a batch's counts are merged only once it has
   been through every step), `with_score` (`rank=`, refused when the
@@ -246,10 +251,12 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
   results and the model (`to_dazmodel(name=, provenance=)` rebuilds it
   through `Model.from_dict`).
 - `_audit.py`: the audit trail (design §10.3, D34): `fingerprint`
-  (`dazsubset.frame/1:`), `inputs` (the `dazsubset.search/1` document)
+  (`dazsubset.frame/1:`), `inputs` (the `dazsubset.search/1` document,
+  `method` among them, D46)
   and `search_id`; `rows` and `sidecar` (JSON Lines, or Parquet when
   pyarrow imports), `sha256`, `count` (τ_k as JSON holds it).
-- `_search.py`: `search(...)`, which checks the arguments, binds, hashes
+- `_search.py`: `search(...)`, which checks the arguments (`method` in
+  `METHODS`, `("exhaustive",)`, D46), binds, hashes
   the inputs, runs `_run` under `_Interrupt` (a SIGINT handler in the
   main thread during the batches only) and refits `ranking.leaders()`,
   a failed refit going to `refit_errors` with a `RuntimeWarning` (D40);
@@ -268,12 +275,14 @@ Grows as stages land; see `.agents/design.md` §6, §7 and §13.
 
 All are fixed by the design; each breaks a promise the package makes.
 
-- **Engines return the same ranked subsets.** `naive` and `compiled`
+- **Engines return the same ranked subsets.** `numpy` and `compiled`
   differ only in speed (§6): each returns its top N plus a margin, one
   Python routine rescores them, and ties within a relative 1e-10 go to
   the lexicographic index, so the result depends on neither engine nor
-  thread count. Custom steps (§6.3) run in the naive engine only; with
-  the compiled engine they are an error, never a silent switch.
+  thread count. The method (`"exhaustive"`) is what is searched, the
+  engine only how (D46). Custom steps (§6.3) run in the NumPy engine
+  only; with the compiled engine they are an error, never a silent
+  switch.
 - **Stage 1 works on moments, on one common sample.** Every subset is
   scored from the moments of the same consecutive periods, holdout
   excluded (§5.1, §5.2); the raw rows are read again only to refit the
@@ -392,7 +401,7 @@ ids, `set.run`, the producer, the sidecar hash) and keeps the search id.
 `macro.csv`; `tests/test_docs.py` reads `docs/great-docs.yml` against
 each public module's `__all__`.
 
-The design's oracles: the naive engine for the compiled one (§6);
+The design's oracles: the NumPy engine for the compiled one (§6);
 statsmodels refits for stage-1 fits (§10.1) and for every fold of the
 cross-validation (§5.4); `dm.from_statsmodels`' parity check for the
 file. `.agents/assurance.md` names the test that carries each one.

@@ -22,7 +22,7 @@ CI. `dazmodel`, which 0.1 writes its files through, has no release yet.
 ## Scope of 0.1.0
 
 The 0.1 column of design [§4.1](design.md#41-features-by-version):
-candidates, one common sample, the naive engine from its steps, the
+candidates, one common sample, the NumPy engine from its steps, the
 rules without the finalist-only ones, BIC and EBIC with families, the
 finalists' refit and the `dazmodel` file, and the audit trail without
 `replay`. Everything else is under [After 0.1.0](#after-010).
@@ -240,7 +240,7 @@ the normal equations are accurate to κ ε by construction.
 
 **CI.** `quick`.
 
-**Goal.** `ds.engine.naive()` enumerates, fits, scores and keeps every
+**Goal.** `ds.engine.numpy()` enumerates, fits, scores and keeps every
 subset of a space through its five replaceable steps, and gives the same
 ranked list as brute force.
 
@@ -252,7 +252,7 @@ ranked list as brute force.
 - Defaults: base-first `Combinations` with index generation in NumPy,
   `OLS` from moments, a provisional RSS score per size (Stage 5 brings
   the criteria), a bounded `TopN` (Stage 5 brings families).
-- `ds.engine.naive(...)`; the count of subsets before the search and the
+- `ds.engine.numpy(...)`; the count of subsets before the search and the
   refusal above 1e9 without `allow_large=True`.
 - One rescoring routine; ties within a relative 1e-10 broken by
   lexicographic index; the seeded `ctx.rng`.
@@ -287,7 +287,7 @@ ranked list as brute force.
 - The quick profile is green.
 
 **Design.** [§6](design.md#6-search-engines),
-[§6.1](design.md#61-naive-engine), [§6.3](design.md#63-custom-searches),
+[§6.1](design.md#61-numpy-engine), [§6.3](design.md#63-custom-searches),
 [§6.4](design.md#64-the-size-of-the-search).
 
 ## Stage 4 — Rules and attrition
