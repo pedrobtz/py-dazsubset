@@ -153,12 +153,22 @@ CI is `.github/workflows/ci.yml`, adapted from `py-dazmodel`'s: the
 `quick` profile (ruff and pytest with coverage, at least 99%, on Ubuntu,
 Python 3.13)
 on pull requests, the `full` profile (Ubuntu and Windows × 3.12 to 3.14,
-macOS × 3.12 and 3.14, lowest direct dependencies, sdist and wheel with
-`twine check`) on pushes to `main`, on dispatch and on pull requests
+macOS × 3.12 and 3.14, lowest direct dependencies, highest
+dependencies, sdist and wheel with `twine check`) on pushes to `main`, on dispatch and on pull requests
 labelled `full-ci`. A pull request of Markdown and `.agents/` only, other
 than `README.md`, skips every job after `changes`. The full profile's
 package job also installs the wheel in a fresh environment and runs
 `tests/test_examples.py` there.
+
+The highest-dependencies job (`highest`, Ubuntu, Python 3.14) runs
+`uv lock --upgrade` and the suite on the newest release of every
+dependency, where the other test jobs run on `uv.lock`'s. Its first step
+prints what moved. `.github/workflows/upstream.yml` runs the same job
+every Monday and on dispatch, so a new `dazmodel`, NumPy, pandas or
+statsmodels release is tested with no push here: `dazsubset` reads two
+private `dazmodel` functions (`_dazmodel.py`, until Q17), so a `dazmodel`
+release can break it without changing the file format. A red run there
+means fixing `dazsubset`, or bounding the dependency, in a patch release.
 
 The site is `.github/workflows/docs.yml`, as `py-dazmodel`'s: great-docs
 (locked in the dev group) and Quarto 1.11.9 build it on pull requests
