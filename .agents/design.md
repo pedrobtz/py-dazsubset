@@ -1418,7 +1418,10 @@ Settled 2026-12-17 (Stage 7), D34:
   the fixed series and every candidate series, an excluded one included,
   D32) over every period of the frame: the periods as text (`"2005Q1"`),
   the values as floats, a missing one as null. Neither the column order
-  nor the dtype reaches it.
+  nor the dtype reaches it. Amended 2026-12-18 (#45): an infinity is the
+  text `"inf"` or `"-inf"`, since the binding refuses one only where a
+  chain reads it (§5.2) and JSON holds none; a finite frame's
+  fingerprint is unchanged.
 - **`res.explain(terms)`** returns a `ds.Explanation`, judging the model
   as the search does: its size first (`"not searched"`), then the
   structural rules in a fixed order (`exclude`, `require`,

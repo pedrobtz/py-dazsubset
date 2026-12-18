@@ -130,6 +130,44 @@ def test_the_fingerprint_moves_with_a_value_or_the_periods(change):
     assert a.fingerprint != b.fingerprint
 
 
+def test_issue_45_an_infinite_level_outside_the_sample_is_fingerprinted():
+    # Design §5.2 refuses an infinity only where a chain reads it; the fingerprint
+    # refused one anywhere. It is now the text "inf" or "-inf", which no float is, so
+    # NaN (null), +inf, -inf and every finite value stay distinct, and a finite frame's
+    # fingerprint is the golden one. Oracle: the document written by hand.
+    df = golden_frame()
+    df["b"] = df["b"].astype(float)
+    df.iloc[:4, df.columns.get_loc("b")] = np.nan  # b starts at 2002Q1
+    prints = {}
+    for value in (np.inf, -np.inf, np.nan, 0.5):
+        other = df.copy()
+        other.iloc[0, other.columns.get_loc("a")] = value  # 2001Q1: before the sample
+        res = ds.search(golden_space(), other, 1, top=1)
+        assert res.sample.start == "2002Q2"  # b[t-1] from 2002Q2
+        columns = {
+            name: [
+                None if math.isnan(v) else ("inf" if v > 0 else "-inf") if math.isinf(v) else v
+                for v in other[name].astype(float)
+            ]
+            for name in ("a", "b", "y")
+        }
+        doc = {
+            "format": "dazsubset.frame/1",
+            "periods": [str(p) for p in other.index],
+            "columns": columns,
+        }
+        assert res.fingerprint == "dazsubset.frame/1:" + sha256(doc)
+        prints[value if not math.isnan(value) else "nan"] = res.fingerprint
+    assert len(set(prints.values())) == 4
+    assert ds.search(golden_space(), golden_frame(), 1, top=1).fingerprint == GOLDEN_FINGERPRINT
+    # Read by a chain, an infinity is still refused at bind, naming the series and period.
+    other = df.copy()
+    other.iloc[10, other.columns.get_loc("a")] = np.inf
+    with pytest.raises(ds.CandidatesError) as err:
+        ds.search(golden_space(), other, 1, top=1)
+    assert err.value.series == "a"
+
+
 # --- the search id -----------------------------------------------------------------------
 
 
