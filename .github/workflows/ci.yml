@@ -8,7 +8,7 @@ name: CI
 #          full profile's test jobs (tests/conftest.py). Coverage below 99% fails
 #          the job (roadmap Stage 10: 99.6% to 99.7% reached on every leg).
 #   full:  ruff, pytest on Ubuntu and Windows x Python 3.12-3.14 and macOS x 3.12
-#          and 3.14, lowest direct dependencies, and sdist + wheel with
+#          and 3.14, lowest direct and highest dependencies, and sdist + wheel with
 #          twine check. Pushes to main, manual runs, and pull requests labelled
 #          `full-ci`. From Stage 8 the package job also runs the example search
 #          from the installed wheel.
@@ -179,6 +179,35 @@ jobs:
       - run: uv run --frozen pytest -n auto --cov=dazsubset --cov-report=term-missing --cov-fail-under=99
         env:
           HYPOTHESIS_PROFILE: full
+
+  # The newest release of every dependency, not the locked ones: a new dazmodel,
+  # NumPy, pandas or statsmodels is tested before users meet it. dazsubset reads
+  # two private dazmodel functions (_dazmodel.py, until Q17), so a dazmodel
+  # release can break it without changing its file format. upstream.yml runs the
+  # same job weekly, so a release is caught with no push.
+  highest:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.profile == 'full'
+    name: test (highest dependencies, 3.14)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+      - name: Resolve the newest releases
+        run: |
+          uv lock --upgrade
+          git diff --stat uv.lock
+          git diff -U0 uv.lock | grep -E '^[-+](name|version) = ' || echo "the lock already holds the newest releases"
+      - run: uv run --frozen pytest -n auto
+        env:
+          HYPOTHESIS_PROFILE: full
+      - name: Versions resolved
+        run: >-
+          uv run --frozen python -c
+          "import numpy, pandas, statsmodels, dazmodel;
+          print({m.__name__: m.__version__ for m in (numpy, pandas, statsmodels, dazmodel)})"
 
   lowest:
     needs: changes

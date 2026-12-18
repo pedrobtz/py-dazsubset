@@ -1,0 +1,46 @@
+name: Upstream
+
+# The test suite against the newest release of every dependency, weekly and on
+# demand: a dazmodel, NumPy, pandas or statsmodels release is tested before users
+# meet it, even when nothing is pushed here. CI's full profile runs the same job
+# (`highest`) on every push to main. A red run is an upstream change to act on:
+# fix dazsubset, or bound the dependency, in a patch release.
+
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  UV_PYTHON_DOWNLOADS: automatic
+
+jobs:
+  highest:
+    name: test (highest dependencies, 3.14)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+      - name: Resolve the newest releases
+        run: |
+          uv lock --upgrade
+          git diff --stat uv.lock
+          git diff -U0 uv.lock | grep -E '^[-+](name|version) = ' || echo "the lock already holds the newest releases"
+      - run: uv run --frozen pytest -n auto
+        env:
+          HYPOTHESIS_PROFILE: full
+      - name: Versions resolved
+        run: >-
+          uv run --frozen python -c
+          "import numpy, pandas, statsmodels, dazmodel;
+          print({m.__name__: m.__version__ for m in (numpy, pandas, statsmodels, dazmodel)})"
