@@ -103,6 +103,7 @@ def fingerprint(df: pd.DataFrame, series: Sequence[str]) -> str:
 
 def inputs(
     *,
+    method: str,
     data: str,
     candidates: Mapping[str, Any],
     rules: Sequence[Mapping[str, Any]],
@@ -118,11 +119,12 @@ def inputs(
     """The search's inputs, as the search id hashes them and ``set.search.inputs`` holds them.
 
     Everything that decides the ranked subsets and the models refitted from them,
-    and nothing that depends on the machine or the timing (design §10.2, §10.3):
+    the method among them (D46), and nothing that depends on the machine or the timing (design §10.2, §10.3):
     the batch size, the engine's name and the versions go to ``set.run``.
     """
     return {
         "format": SEARCH,
+        "method": method,
         "data": data,
         "candidates": dict(candidates),
         "rules": [dict(r) for r in rules],

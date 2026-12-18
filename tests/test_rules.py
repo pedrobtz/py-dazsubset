@@ -74,7 +74,7 @@ def arrays(seed, n, p, f, *, collinear=False, signs=None):
 
 def search(mom, rules, k=(1, 3), **kw):
     """Every subset the rules let through: `TopN` with `top` above every count."""
-    return ds.engine.naive(**({"keep_step": ds.steps.TopN()} | kw))(mom, k=k, rules=rules, top=ALL)
+    return ds.engine.numpy(**({"keep_step": ds.steps.TopN()} | kw))(mom, k=k, rules=rules, top=ALL)
 
 
 def scored_by_size(ranking, k):
@@ -187,7 +187,7 @@ def test_the_enumeration_yields_each_admitted_subset_once_and_nothing_else(seed,
     data = [r.to_dict() for r in rules]
     spy = Spy()
     try:
-        ds.engine.naive(enumerate_step=spy, batch=batch)(mom, k=(1, 3), rules=rules, top=1)
+        ds.engine.numpy(enumerate_step=spy, batch=batch)(mom, k=(1, 3), rules=rules, top=1)
     except ds.RuleError:
         assert contradiction(space, data)
         return
@@ -587,7 +587,7 @@ def test_a_custom_rule_that_returns_the_wrong_thing_is_named():
 
 
 def test_the_compiled_engine_names_a_custom_rule():
-    with pytest.raises(ValueError, match=f"{__name__}:one_lagged_term runs in the naive engine"):
+    with pytest.raises(ValueError, match=f"{__name__}:one_lagged_term runs in the NumPy engine"):
         _engine.resolve("compiled", custom=[ds.custom(one_lagged_term)])
 
 
@@ -1092,7 +1092,7 @@ def test_the_default_filter_is_the_verdict_as_a_mask():
         seen.append(ctx)
         yield from ()
 
-    ds.engine.naive(enumerate_step=spy)(mom, k=2, rules=rules, top=1, allow_large=True)
+    ds.engine.numpy(enumerate_step=spy)(mom, k=2, rules=rules, top=1, allow_large=True)
     ctx = seen[0]
     idx = np.array(list(itertools.combinations(range(mom.p), 2)))
     batch = ds.steps.Batch(idx=idx, k=2)

@@ -3,8 +3,8 @@
 Oracles:
 
 - the pieces `ds.search` is built from, each tested against brute force or
-  statsmodels in its own stage: `ds.moments`, the naive engine
-  (`ds.engine.naive(...)(mom, k, ...)`) and `ds.finalists`; the search is those
+  statsmodels in its own stage: `ds.moments`, the NumPy engine
+  (`ds.engine.numpy(...)(mom, k, ...)`) and `ds.finalists`; the search is those
   pieces called in a row, with `rank` mapped to the score step by hand;
 - statsmodels' `params` and `bse` of each finalist's refit for `compare`;
 - the counts made before the search (`ranking.counts`) for `progress`, and the
@@ -76,7 +76,7 @@ def test_search_is_the_moments_the_engine_and_the_refits_in_a_row(fixed):
     rules = [ds.one_per_base(), ds.require("b"), ds.max_vif(30)]
     space, df, res = run(3, (1, 3), rules=rules, fixed=fixed, top=4, variants=2, seed=5)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive()(mom, (1, 3), rules=rules, top=4, variants=2, seed=5)
+    ranking = ds.engine.numpy()(mom, (1, 3), rules=rules, top=4, variants=2, seed=5)
     same_ranking(res.ranking, ranking)
     assert res.complete
     expected = ds.finalists(mom, df, ranking.leaders(), rules=rules)
@@ -107,7 +107,7 @@ def test_search_is_the_moments_the_engine_and_the_refits_in_a_row(fixed):
 def test_rank_is_the_score_step_of_the_ranking(rank, step):
     space, df, res = run(2, (1, 2), rank=rank, top=3)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score_step=step)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
+    ranking = ds.engine.numpy(score_step=step)(mom, (1, 2), rules=[ds.one_per_base()], top=3)
     same_ranking(res.ranking, ranking)
     (record,) = [s for s in res.inputs["steps"] if s["step"] == "score"]
     assert record == {"step": "score", "name": type(step).__name__, "params": step.to_dict()}
@@ -118,9 +118,9 @@ def test_rank_keeps_the_engines_other_steps():
         fitted = ds.steps.OLS()(batch, ctx)
         return ds.Fitted(beta=fitted.beta, rss=fitted.rss / 2, ginv=fitted.ginv)
 
-    space, df, res = run(2, 1, engine=ds.engine.naive(fit_step=halved, batch=7), rank="bic", top=2)
+    space, df, res = run(2, 1, engine=ds.engine.numpy(fit_step=halved, batch=7), rank="bic", top=2)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(fit_step=halved, score_step=ds.bic())(
+    ranking = ds.engine.numpy(fit_step=halved, score_step=ds.bic())(
         mom, 1, rules=[ds.one_per_base()], top=2
     )
     same_ranking(res.ranking, ranking)
@@ -134,9 +134,9 @@ def test_rank_keeps_the_engines_other_steps():
         ({"rank": "aic"}, ValueError, "rank is 'ebic', 'bic'"),
         ({"rank": "EBIC"}, ValueError, "rank is 'ebic', 'bic'"),
         ({"rank": lambda batch, ctx: batch.rss}, TypeError, "the engine's"),
-        ({"rank": ds.steps.RSS()}, TypeError, "ds.engine.naive"),
+        ({"rank": ds.steps.RSS()}, TypeError, "ds.engine.numpy"),
         (
-            {"rank": "bic", "engine": ds.engine.naive(score_step=ds.bic())},
+            {"rank": "bic", "engine": ds.engine.numpy(score_step=ds.bic())},
             ValueError,
             "given twice",
         ),
@@ -148,9 +148,9 @@ def test_rank_is_refused_when_it_is_not_a_criterion_or_is_given_twice(kw, error,
 
 
 def test_the_engines_own_score_step_ranks_without_rank():
-    space, df, res = run(2, (1, 2), engine=ds.engine.naive(score_step=ds.steps.RSS()), top=3)
+    space, df, res = run(2, (1, 2), engine=ds.engine.numpy(score_step=ds.steps.RSS()), top=3)
     mom = ds.moments(space, df)
-    ranking = ds.engine.naive(score_step=ds.steps.RSS())(
+    ranking = ds.engine.numpy(score_step=ds.steps.RSS())(
         mom, (1, 2), rules=[ds.one_per_base()], top=3
     )
     same_ranking(res.ranking, ranking)
@@ -168,7 +168,7 @@ def test_top_and_variants_reach_the_keep_step_and_the_record(top, variants):
 
 
 def test_a_keep_step_without_families_refits_the_first_top():
-    _, _, res = run(4, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=3)
+    _, _, res = run(4, (1, 2), engine=ds.engine.numpy(keep_step=ds.steps.TopN()), top=3)
     assert res.ranking.family is None
     assert [f.idx for f in res] == list(res.ranking.idx[:3])
     assert [f.rank for f in res] == [1, 2, 3]
@@ -182,7 +182,7 @@ def test_issue_63_the_compiled_engine_is_refused_and_names_a_custom_rule():
     def house(batch, ctx):
         return np.ones(len(batch.idx), dtype=bool)
 
-    with pytest.raises(ValueError, match=r"test_search:.*house.*naive engine only"):
+    with pytest.raises(ValueError, match=r"test_search:.*house.*NumPy engine only"):
         run(engine="compiled", rules=[ds.one_per_base(), ds.custom(house)])
 
 
@@ -208,7 +208,7 @@ def test_a_keyboard_interrupt_leaves_an_incomplete_result_that_refuses_to_save(t
     # Under one_per_base, 12 models of one term and 48 of two (66 less the 18 pairs
     # of one series), in batches of 5: the interrupt comes instead of the fifth.
     step = Interrupting(at=5)
-    _, _, res = run(5, (1, 2), engine=ds.engine.naive(enumerate_step=step, batch=5), top=3)
+    _, _, res = run(5, (1, 2), engine=ds.engine.numpy(enumerate_step=step, batch=5), top=3)
     assert not res.complete
     # What it kept is what a search of the batches that ran keeps: their counts.
     ran = {k: sum(len(idx) for kk, idx in step.seen if kk == k) for k in (1, 2)}
@@ -226,7 +226,7 @@ def test_a_keyboard_interrupt_leaves_an_incomplete_result_that_refuses_to_save(t
 
 
 def test_without_an_interrupt_the_same_search_is_complete(tmp_path):
-    _, _, res = run(5, (1, 2), engine=ds.engine.naive(batch=5), top=3)
+    _, _, res = run(5, (1, 2), engine=ds.engine.numpy(batch=5), top=3)
     assert res.complete
     res.save(tmp_path / "search.json")
     assert sorted(p.name for p in tmp_path.iterdir()) == [
@@ -249,7 +249,7 @@ def test_ctrl_c_stops_the_search_at_the_next_batch_and_restores_the_handler():
         if len(calls) == 2:
             signal.raise_signal(signal.SIGINT)
 
-    _, _, res = run(5, (1, 2), engine=ds.engine.naive(batch=5), top=3, progress=progress)
+    _, _, res = run(5, (1, 2), engine=ds.engine.numpy(batch=5), top=3, progress=progress)
     assert not res.complete
     assert calls == [(5, 60), (10, 60)]
     assert sum(a.admitted for a in res.ranking.attrition.values()) == 10
@@ -265,7 +265,7 @@ def test_a_second_ctrl_c_ends_the_call_and_restores_the_handler():
         signal.raise_signal(signal.SIGINT)
 
     with pytest.raises(KeyboardInterrupt):
-        run(5, (1, 2), engine=ds.engine.naive(batch=5), progress=progress)
+        run(5, (1, 2), engine=ds.engine.numpy(batch=5), progress=progress)
     assert signal.getsignal(signal.SIGINT) is before
 
 
@@ -286,7 +286,7 @@ def test_issue_53_a_handler_not_installed_from_python_is_restored_as_the_default
 
     monkeypatch.setattr(_search.signal, "signal", embedded)
     try:
-        _, _, res = run(5, (1, 2), engine=ds.engine.naive(batch=5), top=3)
+        _, _, res = run(5, (1, 2), engine=ds.engine.numpy(batch=5), top=3)
         assert res.complete
         assert installed[-1] is signal.default_int_handler
         assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
@@ -299,7 +299,7 @@ def test_a_keyboard_interrupt_outside_the_main_thread_also_stops_the_search():
 
     def target():
         step = Interrupting(at=2)
-        out["res"] = run(5, (1, 2), engine=ds.engine.naive(enumerate_step=step, batch=5), top=2)[2]
+        out["res"] = run(5, (1, 2), engine=ds.engine.numpy(enumerate_step=step, batch=5), top=2)[2]
 
     t = threading.Thread(target=target)
     t.start()
@@ -316,7 +316,7 @@ def test_progress_is_called_after_each_batch_with_the_count():
         6,
         (1, 2),
         rules=[],
-        engine=ds.engine.naive(batch=7),
+        engine=ds.engine.numpy(batch=7),
         progress=lambda d, t: calls.append((d, t)),
     )
     total = sum(res.ranking.counts.values())
@@ -335,7 +335,7 @@ def test_progress_without_a_count_reports_none():
     run(
         6,
         1,
-        engine=ds.engine.naive(enumerate_step=Uncounted()),
+        engine=ds.engine.numpy(enumerate_step=Uncounted()),
         progress=lambda d, t: calls.append(t),
         allow_large=True,  # not counted, so allowed (#52)
     )
@@ -343,7 +343,7 @@ def test_progress_without_a_count_reports_none():
 
 
 def test_progress_true_draws_one_line_on_stderr(capsys):
-    run(6, (1, 2), rules=[], engine=ds.engine.naive(batch=40), progress=True)
+    run(6, (1, 2), rules=[], engine=ds.engine.numpy(batch=40), progress=True)
     err = capsys.readouterr().err
     assert err.endswith("\n")
     assert err.count("\n") == 1
@@ -360,7 +360,7 @@ def test_progress_true_without_a_count_draws_the_subsets_done(capsys):
     class Uncounted(ds.steps.Combinations):
         count = None
 
-    engine = ds.engine.naive(enumerate_step=Uncounted())
+    engine = ds.engine.numpy(enumerate_step=Uncounted())
     run(6, 1, rules=[], engine=engine, progress=True, allow_large=True)  # not counted (#52)
     assert capsys.readouterr().err == "\rdazsubset: 12 subsets\n"
 
@@ -373,7 +373,7 @@ def test_progress_true_draws_nothing_when_no_batch_is_scored(capsys):
         def __call__(self, ctx):
             return iter(())
 
-    _, _, res = run(6, 1, rules=[], engine=ds.engine.naive(enumerate_step=Nothing()), progress=True)
+    _, _, res = run(6, 1, rules=[], engine=ds.engine.numpy(enumerate_step=Nothing()), progress=True)
     assert res.ranking.counts == {1: 12} and res.run["evaluated"] == 0
     assert capsys.readouterr() == ("", "")
 
@@ -422,7 +422,7 @@ def test_the_result_is_a_read_only_sequence_of_finalists():
 def test_table_without_families_has_no_family_and_no_other_member():
     # Stage 9, coverage: with a keep step that forms no families (TopN), every finalist
     # row has no family and an empty `also`, though other entries are kept.
-    _, _, res = run(8, (1, 2), engine=ds.engine.naive(keep_step=ds.steps.TopN()), top=3)
+    _, _, res = run(8, (1, 2), engine=ds.engine.numpy(keep_step=ds.steps.TopN()), top=3)
     t = res.table()
     fin = t[t["kind"] == "finalist"]
     assert len(res.ranking) > len(res) == len(fin)
@@ -472,7 +472,7 @@ def test_table_lists_the_finalists_then_the_reference_rows():
 
 
 def test_the_reference_rows_have_no_score_under_a_score_of_another_kind():
-    _, _, res = run(8, 1, engine=ds.engine.naive(score_step=ds.steps.RSS()), top=2)
+    _, _, res = run(8, 1, engine=ds.engine.numpy(score_step=ds.steps.RSS()), top=2)
     ref = res.table().query("kind == 'fixed'")
     assert ref["score"].isna().all()
     assert ref["rss"].notna().all()
@@ -642,3 +642,34 @@ def test_issue_58_a_wrong_allow_large_is_refused_before_the_frame_is_bound():
         ds.search(space, df, 1)
     with pytest.raises(TypeError, match="allow_large is True or False"):
         ds.search(space, df, 1, allow_large=1)
+
+
+# --- the method (#61, D46) ---------------------------------------------------------------
+
+
+def test_issue_61_the_method_is_exhaustive_by_default_and_in_set_search():
+    # Oracle: the user's decision of 2026-12-18 (D46): the method names what is searched,
+    # every subset the rules admit; it is recorded in set.search and its inputs.
+    _, _, default = run(14, (1, 2), top=2)
+    _, _, given = run(14, (1, 2), top=2, method="exhaustive")
+    assert default.inputs["method"] == given.inputs["method"] == "exhaustive"
+    assert default.id == given.id
+    same_ranking(default.ranking, given.ranking)
+    search = default.to_modelset().set["search"]
+    assert search["method"] == "exhaustive"
+    assert search["inputs"]["method"] == "exhaustive"
+
+
+@pytest.mark.parametrize("method", ["forward", "Exhaustive", "", None, 1])
+def test_issue_61_a_method_other_than_exhaustive_is_refused(method):
+    with pytest.raises(ValueError, match=r"method is 'exhaustive'.*not"):
+        run(14, 1, top=1, method=method)
+
+
+def test_issue_61_the_method_is_keyword_only_and_checked_before_the_frame_is_bound():
+    space = declaration()
+    df = data(1).drop(columns="a")  # a series of the declaration is missing
+    with pytest.raises(ValueError, match="method is 'exhaustive'"):
+        ds.search(space, df, 1, method="forward")
+    with pytest.raises(TypeError):
+        ds.search(space, data(1), 1, None, None, 50, 3, "exhaustive")

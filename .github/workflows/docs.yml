@@ -104,7 +104,7 @@ jobs:
         run: |
           for page in index.html reference/index.html user-guide/get-started.html \
                       reference/search.html reference/SearchResult.html \
-                      reference/engine.naive.html reference/steps.Families.html \
+                      reference/engine.numpy.html reference/steps.Families.html \
                       reference/rules.RuleSet.html; do
             if [ ! -f "docs/_site/$page" ]; then
               echo "::error::the site has no $page"

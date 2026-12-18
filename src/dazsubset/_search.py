@@ -34,7 +34,7 @@ import pandas as pd
 
 from dazsubset import _audit, _criteria, _engine, _refit, _rules
 from dazsubset._candidates import Candidates
-from dazsubset._engine import NaiveEngine, Ranking, describe
+from dazsubset._engine import NumpyEngine, Ranking, describe
 from dazsubset._errors import RefitError
 from dazsubset._fit import ols
 from dazsubset._moments import Moments, moments
@@ -50,13 +50,16 @@ __all__ = ["MAX_MODELS", "Explanation", "SearchResult", "search"]
 MAX_MODELS = 1000
 """The most models `save` writes: `dazmodel`'s limit per file (dazmodel §7.3)."""
 
+METHODS = ("exhaustive",)
+"""The search methods of 0.1: every subset the rules admit (D46)."""
+
 _RANKS: dict[str, Callable[[], Any]] = {"ebic": EBIC, "bic": BIC}
 
 
 # --- the arguments -------------------------------------------------------------------------
 
 
-def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
+def _ranked(engine: NumpyEngine, rank: Any) -> NumpyEngine:
     """The engine with the score step `rank` names (design §8.1, §12), or as it is."""
     if rank is None:
         return engine
@@ -69,7 +72,7 @@ def _ranked(engine: NaiveEngine, rank: Any) -> NaiveEngine:
     else:
         raise TypeError(
             f"rank is 'ebic', 'bic', ds.ebic(gamma=...) or ds.bic(), not {rank!r}; a "
-            "score of your own is the engine's: ds.engine.naive(score_step=...)"
+            "score of your own is the engine's: ds.engine.numpy(score_step=...)"
         )
     return engine.with_score(step)
 
@@ -175,11 +178,12 @@ def search(
     rank: str | EBIC | BIC | None = None,
     top: int = 50,
     variants: int = 3,
-    engine: str | NaiveEngine = "naive",
+    engine: str | NumpyEngine = "numpy",
     seed: int = 0,
     allow_large: bool = False,
     maxlags: int | None = None,
     progress: bool | Callable[[int, int | None], object] | None = None,
+    method: str = "exhaustive",
 ) -> SearchResult:
     """Search every subset of the candidates under the rules, and refit the finalists.
 
@@ -203,14 +207,15 @@ def search(
     rank : str or score step, optional
         ``"ebic"``, ``"bic"``, ``ds.ebic(gamma=...)`` or ``ds.bic()``: the score
         step of the ranking. By default the engine's own, EBIC with gamma 0.5 for
-        ``engine="naive"``; refused with an engine given its own score step.
+        ``engine="numpy"``; refused with an engine given its own score step.
     top : int, default 50
         The families kept, whose best members are refitted as the finalists.
     variants : int, default 3
         The members kept of each family.
-    engine : str or NaiveEngine, default "naive"
-        ``"naive"``, ``"compiled"`` (0.3's, refused in 0.1) or ``ds.engine.naive(...)``
-        with steps of your own (design §6.3).
+    engine : str or NumpyEngine, default "numpy"
+        How the method is computed (D46): ``"numpy"``, the NumPy engine;
+        ``"compiled"`` (0.3's, refused in 0.1); or the NumPy engine with steps of your
+        own, ``ds.engine.numpy(...)`` (design §6.3).
     seed : int, default 0
         Seeds ``ctx.rng``, the only randomness a step may use.
     allow_large : bool, default False
@@ -221,6 +226,10 @@ def search(
         True for a line on stderr, or a callable ``progress(done, total)`` called
         after each batch with the subsets enumerated so far and the count made
         before the search (None when a step cannot count).
+    method : str, default "exhaustive"
+        What is searched: ``"exhaustive"``, every subset the rules admit (best-subset
+        selection), the only method of 0.1. It is recorded in ``set.search`` and
+        hashed into the search id (D46); `engine` says how it is computed.
 
     Returns
     -------
@@ -245,7 +254,8 @@ def search(
         ``engine="compiled"`` with a custom step or rule; without `allow_large`, a
         space above 1e9 subsets or a size the enumerate step cannot count; a size
         whose models leave no residual, or sizes of which the rules admit no subset
-        (#52); `rank` given twice; or a step's record that is not JSON data.
+        (#52); `rank` given twice; a `method` other than ``"exhaustive"`` (D46); or a
+        step's record that is not JSON data.
     NotImplementedError
         ``engine="compiled"``, which is 0.3's (design §6.2, D44).
     TypeError
@@ -253,6 +263,11 @@ def search(
         `k`, `top`, `variants`, `seed`, `allow_large`, `maxlags`, `rank`, `engine`
         or `progress` of the wrong type, or a step that returns the wrong type.
     """
+    if not isinstance(method, str) or method not in METHODS:
+        raise ValueError(
+            f"method is {' or '.join(map(repr, METHODS))}, the only method of 0.1 (D46), "
+            f"not {method!r}"
+        )
     if not isinstance(space, Candidates):
         raise TypeError(f"search takes a ds.Candidates declaration, not {space!r}")
     if not isinstance(df, pd.DataFrame):
@@ -273,6 +288,7 @@ def search(
     data = _audit.fingerprint(df, _audit.read_series(mom.bound))
     record = eng.to_dict()
     inputs = _audit.inputs(
+        method=method,
         data=data,
         candidates=space.to_dict(),
         rules=[r.to_dict() for r in given],
@@ -462,7 +478,7 @@ class SearchResult(Sequence[Finalist]):
     ----------
     id, fingerprint, inputs, moments, ranking, finalists, refit_errors, complete, replayable, run
         As the attributes.
-    engine : ds.engine.NaiveEngine
+    engine : ds.engine.NumpyEngine
         The engine that ran, with its score step.
     rules : tuple of Rule
         The rules as given.
@@ -483,7 +499,7 @@ class SearchResult(Sequence[Finalist]):
         fingerprint: str,
         inputs: dict[str, Any],
         moments: Moments,
-        engine: NaiveEngine,
+        engine: NumpyEngine,
         rules: tuple[Any, ...],
         ruleset: Any,
         sizes: tuple[int, ...],
@@ -1058,6 +1074,7 @@ class SearchResult(Sequence[Finalist]):
         r = self._ranking
         return {
             "id": self._id,
+            "method": self._inputs["method"],
             "inputs": _copy(self._inputs),
             "replayable": self._replayable,
             "n": int(r.n),

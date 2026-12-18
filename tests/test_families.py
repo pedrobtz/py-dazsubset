@@ -95,7 +95,7 @@ def test_the_kept_families_and_variants_equal_a_brute_force_grouping(
         [ds.require(require)] if require else []
     )
     try:
-        ranking = ds.engine.naive(batch=batch)(
+        ranking = ds.engine.numpy(batch=batch)(
             mom, k=(1, 3), rules=rules, top=top, variants=variants
         )
     except ds.RuleError:
@@ -106,7 +106,7 @@ def test_the_kept_families_and_variants_equal_a_brute_force_grouping(
 def test_a_family_is_a_set_of_series_whatever_the_size():
     # Without one_per_base the family {a} holds models of one, two and three terms of a.
     mom = frame_space(5)
-    ranking = ds.engine.naive()(mom, k=(1, 3), top=ALL, variants=ALL)
+    ranking = ds.engine.numpy()(mom, k=(1, 3), top=ALL, variants=ALL)
     series = [t.series for t in mom.terms]
     label = {}
     for m, f in zip(ranking.idx, ranking.family.tolist(), strict=True):
@@ -133,8 +133,8 @@ class Shuffled(ds.steps.Combinations):
 def test_families_do_not_depend_on_the_order_of_the_enumeration_or_the_batch(one_per_base):
     mom = frame_space(13, fixed=True)
     rules = [ds.one_per_base()] if one_per_base else []
-    reference = ds.engine.naive()(mom, k=(1, 3), rules=rules, top=4, variants=2)
-    for engine in (ds.engine.naive(enumerate_step=Shuffled()), ds.engine.naive(batch=1)):
+    reference = ds.engine.numpy()(mom, k=(1, 3), rules=rules, top=4, variants=2)
+    for engine in (ds.engine.numpy(enumerate_step=Shuffled()), ds.engine.numpy(batch=1)):
         # Shuffled has no count(ctx), so it needs allow_large (#52).
         ranking = engine(mom, k=(1, 3), rules=rules, top=4, variants=2, allow_large=True)
         assert ranking.idx == reference.idx
@@ -145,7 +145,7 @@ def test_families_do_not_depend_on_the_order_of_the_enumeration_or_the_batch(one
 
 def test_top_counts_families_overall_and_by_size_gives_one_size():
     mom = frame_space(7)
-    ranking = ds.engine.naive()(mom, k=(1, 3), rules=[ds.one_per_base()], top=5, variants=2)
+    ranking = ds.engine.numpy()(mom, k=(1, 3), rules=[ds.one_per_base()], top=5, variants=2)
     assert sorted(set(ranking.family.tolist())) == [1, 2, 3, 4, 5]
     assert len(ranking.leaders()) == 5
     leaders = ranking.leaders()
@@ -165,13 +165,13 @@ def test_top_counts_families_overall_and_by_size_gives_one_size():
 def test_the_families_step_takes_top_and_variants_or_reads_the_search():
     mom = frame_space(9)
     rules = [ds.one_per_base()]
-    by_call = ds.engine.naive()(mom, k=(1, 2), rules=rules, top=3, variants=1)
-    by_step = ds.engine.naive(keep_step=ds.steps.Families(top=3, variants=1))(
+    by_call = ds.engine.numpy()(mom, k=(1, 2), rules=rules, top=3, variants=1)
+    by_step = ds.engine.numpy(keep_step=ds.steps.Families(top=3, variants=1))(
         mom, k=(1, 2), rules=rules, top=50, variants=3
     )
     assert by_step.idx == by_call.idx and len(by_call) == 3
-    assert ds.engine.naive().steps["keep"].to_dict() == {"top": None, "variants": None}
-    record = ds.engine.naive(keep_step=ds.steps.Families(top=3, variants=1)).to_dict()["steps"][4]
+    assert ds.engine.numpy().steps["keep"].to_dict() == {"top": None, "variants": None}
+    record = ds.engine.numpy(keep_step=ds.steps.Families(top=3, variants=1)).to_dict()["steps"][4]
     assert record == {"step": "keep", "name": "Families", "params": {"top": 3, "variants": 1}}
 
 
@@ -192,7 +192,7 @@ def test_the_families_step_hands_back_its_top_and_a_margin(batch):
     # same ones whether a batch holds one subset or all of them.
     mom = frame_space(10)
     Holding.handed = []
-    ds.engine.naive(keep_step=Holding(), batch=batch)(mom, k=(1, 3), top=2, variants=1)
+    ds.engine.numpy(keep_step=Holding(), batch=batch)(mom, k=(1, 3), top=2, variants=1)
     (handed,) = Holding.handed
     series = [t.series for t in mom.terms]
     rows = sorted(tuple(r) for arr in handed for r in arr.tolist())
@@ -224,7 +224,7 @@ def test_the_families_step_checks_its_parameters(kwargs, match):
 def test_the_engine_checks_variants(variants):
     mom = frame_space(1)
     with pytest.raises((TypeError, ValueError), match="variants"):
-        ds.engine.naive()(mom, k=1, variants=variants)
+        ds.engine.numpy()(mom, k=1, variants=variants)
 
 
 def test_the_context_carries_top_and_variants():
@@ -234,13 +234,13 @@ def test_the_context_carries_top_and_variants():
         seen.append((ctx.top, ctx.variants))
         return np.ones(len(batch.idx), dtype=bool)
 
-    ds.engine.naive(filter_step=spy)(frame_space(2), k=1, top=7, variants=2)
+    ds.engine.numpy(filter_step=spy)(frame_space(2), k=1, top=7, variants=2)
     assert set(seen) == {(7, 2)}
 
 
 def test_a_ranking_from_a_keep_step_without_families_has_none():
     mom = frame_space(3)
-    ranking = ds.engine.naive(keep_step=ds.steps.TopN())(mom, k=(1, 2), top=3)
+    ranking = ds.engine.numpy(keep_step=ds.steps.TopN())(mom, k=(1, 2), top=3)
     assert ranking.family is None
     with pytest.raises(ValueError, match="famil"):
         ranking.leaders()
@@ -261,7 +261,7 @@ def test_families_of_up_to_and_over_64_series_equal_a_brute_force_grouping(p):
     space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
     mom = ds.moments(space, pd.DataFrame(data, index=index))
     assert len({t.series for t in mom.terms}) == p
-    ranking = ds.engine.naive()(mom, k=(1, 2), top=ALL, variants=1)
+    ranking = ds.engine.numpy()(mom, k=(1, 2), top=ALL, variants=1)
     expected = brute_families(mom, [], (1, 2), ALL, 1)
     assert len(expected) == p + p * (p - 1) // 2
     assert_is(ranking, expected)

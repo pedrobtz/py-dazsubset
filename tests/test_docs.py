@@ -172,8 +172,8 @@ TYPED = [
     "search",
     "moments",
     "finalists",
-    "engine.naive",
-    "engine.NaiveEngine.__call__",
+    "engine.numpy",
+    "engine.NumpyEngine.__call__",
     "custom",
     "sign",
     "trend",
@@ -246,8 +246,8 @@ INDIRECT = [
     "dazsubset.sign",
     "dazsubset.custom",
     "dazsubset.ebic",
-    "dazsubset.engine.naive",
-    "dazsubset.engine.NaiveEngine.__call__",
+    "dazsubset.engine.numpy",
+    "dazsubset.engine.NumpyEngine.__call__",
     "dazsubset.rules.Require",
     "dazsubset.rules.Exclude",
     "dazsubset.rules.MaxAbsCorr",
@@ -264,8 +264,8 @@ def raisers() -> list[tuple[str, object]]:
                 out.append((qualname, target))
         elif _raises_directly(target) or qualname in INDIRECT:
             out.append((qualname, target))
-    call = ds.engine.NaiveEngine.__call__
-    out.append(("dazsubset.engine.NaiveEngine.__call__", call))
+    call = ds.engine.NumpyEngine.__call__
+    out.append(("dazsubset.engine.NumpyEngine.__call__", call))
     return out
 
 
@@ -276,12 +276,12 @@ def test_issue_59_every_public_callable_that_raises_documents_it():
 
 def test_issue_59_the_indirect_list_is_of_public_callables_that_raise():
     # Each entry is a public name, and calling it wrongly raises (an oracle for the list).
-    names = {q for q, _ in documented()} | {"dazsubset.engine.NaiveEngine.__call__"}
+    names = {q for q, _ in documented()} | {"dazsubset.engine.NumpyEngine.__call__"}
     assert set(INDIRECT) <= names
     with pytest.raises(ds.RuleError):
         ds.require("")
     with pytest.raises(TypeError):
-        ds.engine.naive(fit_step=3)
+        ds.engine.numpy(fit_step=3)
     with pytest.raises(ds.RuleError):
         ds.rules.MaxVIF(0.5)
 
