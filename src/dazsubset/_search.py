@@ -15,6 +15,7 @@ import io
 import math
 import os
 import platform
+import secrets
 import signal
 import sys
 import threading
@@ -1036,10 +1037,13 @@ class SearchResult(Sequence[Finalist]):
         """Write the file and its sidecar (design §10.2, §10.3).
 
         The file is `to_modelset(n)` with ``set.full_results`` naming the sidecar,
-        ``<stem>.results.parquet`` when pyarrow is installed, else
-        ``<stem>.results.jsonl``, written beside it with the full kept list, whose
-        SHA-256 ``set.search.results`` holds. Nothing is written when the file would
-        be refused (more than `dazmodel`'s 64 MiB).
+        ``<name>.results.parquet`` when pyarrow is installed, else
+        ``<name>.results.jsonl`` (``<name>`` the file's whole name, so
+        ``x.json.results.jsonl``, #40), written beside it with the full kept list,
+        whose SHA-256 ``set.search.results`` holds. Both are written to temporary
+        files beside them and then moved into place, the sidecar first; a save that
+        fails leaves the earlier file and sidecar as they were (#39). Nothing is
+        written when the file would be refused (more than `dazmodel`'s 64 MiB).
 
         Parameters
         ----------
@@ -1056,18 +1060,75 @@ class SearchResult(Sequence[Finalist]):
             `n` below 1 or above 1,000, or no finalist.
         dazmodel.ValidationError
             A file larger than `dazmodel` reads.
+        IsADirectoryError
+            `path` is a directory.
+        OSError
+            The file or the sidecar cannot be written; the earlier ones are kept.
         """
         self._writable("an incomplete search is not saved")
         if not isinstance(path, str | os.PathLike):
             raise TypeError(f"save takes a path, not {path!r}: the sidecar is written beside it")
         target = Path(path)
+        if target.is_dir():
+            raise IsADirectoryError(f"save writes a file, and {str(target)!r} is a directory")
         fmt, data, rows = self._sidecar()
-        side = target.with_name(f"{target.stem}.results.{fmt}")
+        side = target.with_name(f"{target.name}.results.{fmt}")
         ms = self._modelset(n, (fmt, data, rows), side.name)
         buf = io.BytesIO()
         ms.save(buf)  # refuses a file dazmodel would not read, before anything is written
-        side.write_bytes(data)
-        target.write_bytes(buf.getvalue())
+        _write_pair(side, data, target, buf.getvalue())
+
+
+def _temporary(final: Path, data: bytes) -> Path:
+    """`data` written and flushed to disk in a new file beside `final`, which it names."""
+    for _ in range(100):
+        tmp = final.with_name(f".{final.name}.{secrets.token_hex(6)}.tmp")
+        try:
+            handle = open(tmp, "xb")  # noqa: SIM115 - closed below, removed on failure
+        except FileExistsError:  # pragma: no cover - 48 random bits taken
+            continue
+        try:
+            with handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return tmp
+    raise FileExistsError(f"no free temporary name beside {final}")  # pragma: no cover
+
+
+def _write_pair(side: Path, side_data: bytes, target: Path, data: bytes) -> None:
+    """Write the sidecar and the file together, or leave both as they were (#39).
+
+    Both are written to temporaries in their directory first. Then the sidecar is
+    moved into place (the earlier one kept aside) and the file after it; if the file
+    cannot be moved, the earlier sidecar is put back. ``os.replace`` is atomic on one
+    file system, so a reader sees the earlier file or the new one, whole.
+    """
+    tmp_side = _temporary(side, side_data)
+    tmp_file: Path | None = None
+    backup: Path | None = None
+    try:
+        tmp_file = _temporary(target, data)
+        if side.exists():
+            backup = _temporary(side, b"")
+            os.replace(side, backup)
+        try:
+            os.replace(tmp_side, side)
+            os.replace(tmp_file, target)
+        except BaseException:
+            if backup is not None:
+                os.replace(backup, side)
+                backup = None
+            elif not tmp_side.exists():  # the new sidecar was moved into place
+                side.unlink(missing_ok=True)
+            raise
+    finally:
+        for leftover in (tmp_side, tmp_file, backup):
+            if leftover is not None:
+                leftover.unlink(missing_ok=True)
 
 
 def _models(n: Any) -> int:

@@ -1398,10 +1398,12 @@ Settled 2026-12-17 (Stage 7), D34:
   score, its rank if it was scored, and the first rule that rejects it:
   the answer to "why is this model not in the list".
 - **The sidecar.** `res.save(path)` writes the file and
-  `<stem>.results.jsonl` (Parquet when pyarrow is installed) with the
+  `<name>.results.jsonl` (Parquet when pyarrow is installed) with the
   full kept list, and stores the sidecar's SHA-256 in `set.search`, since
   `set.full_results` is not hashed and the list could otherwise be
-  altered or lost unnoticed.
+  altered or lost unnoticed. Amended 2026-12-18 (#39, #40, D39):
+  `<name>` is the file's whole name (`x.json.results.jsonl`), and the
+  two are written together or not at all.
 
 Settled 2026-12-17 (Stage 7), D34:
 
@@ -2006,6 +2008,20 @@ Each decision has its date and, where it came from the review of
   and a set id, against D17; a record without bound values is as
   before, so no id of a plain function moves. A callable object's own
   attributes are recorded only through its `to_dict()`, as before.
+- **D39 (2026-12-18, #39, #40), the sidecar's name and the save:** the
+  sidecar of `x.json` is `x.json.results.<format>`, the file's whole name,
+  not its stem; `save` writes the sidecar and the file to temporary files
+  beside them, flushed to disk, then moves the sidecar into place (the
+  earlier one kept aside) and the file after it, putting the earlier
+  sidecar back if the file cannot be moved, and refuses a path that is a
+  directory before writing anything (§10.3). `x.json` and `x.dazmodel`
+  shared `x.results.parquet`, so the second save replaced the first
+  file's results unnoticed; and a save that failed at the file (a
+  read-only file, a directory, Ctrl-C) left a sidecar whose hash its
+  file did not record. `os.replace` is atomic on one file system, so a
+  reader sees the earlier file or the new one, whole; the two moves are
+  not one, and a crash between them leaves the new sidecar beside the
+  earlier file, which its hash then shows.
 
 ## 16. Roadmap
 

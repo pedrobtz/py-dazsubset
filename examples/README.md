@@ -21,5 +21,5 @@ that a rerun writes these files again.
 - `default_rate_search.json`: the search the
   [Get started](https://pedrobtz.github.io/py-dazsubset/user-guide/get-started.html)
   page runs and saves, its first five finalists as one `dazmodel` file;
-  the first is the model above. `default_rate_search.results.jsonl` is
+  the first is the model above. `default_rate_search.json.results.jsonl` is
   its sidecar, the full kept list, whose SHA-256 the file records.
