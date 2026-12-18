@@ -224,7 +224,10 @@ def search(
     SearchResult
         The finalists in rank order, with the full kept list. Ctrl-C during the
         search stops it at the next batch and gives a result marked incomplete,
-        which cannot be saved. A family leader whose refit fails (design §10.1:
+        which cannot be saved; a second Ctrl-C ends the call with
+        `KeyboardInterrupt`. Two that arrive while one batch is still in NumPy count
+        as one, since Python runs a signal handler only between bytecodes (#56):
+        press it again once the first has taken effect. A family leader whose refit fails (design §10.1:
         statsmodels' RSS is not the moments', or `dazmodel` cannot rebuild its
         fitted values) is not a finalist: its `RefitError` is in
         ``refit_errors``, with a `RuntimeWarning` (#42).
