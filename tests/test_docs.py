@@ -165,3 +165,34 @@ def test_the_documentation_url_is_the_site_and_the_readme_links_it():
     )
     assert urls["Documentation"] == site == "https://pedrobtz.github.io/py-dazsubset/"
     assert f"<{site}>" in (ROOT / "README.md").read_text(encoding="utf-8")
+
+
+TYPED = [
+    "search",
+    "moments",
+    "finalists",
+    "engine.naive",
+    "engine.NaiveEngine.__call__",
+    "custom",
+    "sign",
+    "trend",
+    "Candidates.__init__",
+    "rules.ruleset",
+]
+
+
+@pytest.mark.parametrize("name", TYPED)
+def test_issue_62_the_main_signatures_are_typed_as_documented(name):
+    # Editors and type checkers read the signature: no parameter of these is Any.
+    fn = resolve(name)
+    loose = [
+        p.name
+        for p in inspect.signature(fn).parameters.values()
+        if p.name not in ("self", "cls") and (p.annotation is p.empty or p.annotation == "Any")
+    ]
+    assert not loose, f"{name}: {loose}"
+
+
+def test_issue_62_every_module_postpones_its_annotations():
+    for path in sorted((ROOT / "src" / "dazsubset").glob("*.py")):
+        assert "from __future__ import annotations\n" in path.read_text(encoding="utf-8"), path.name

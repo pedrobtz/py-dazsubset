@@ -1,5 +1,7 @@
 """dazsubset: constrained subset regression search for time series."""
 
+from __future__ import annotations
+
 from importlib.metadata import PackageNotFoundError, version
 
 from dazsubset import engine, rules, steps

@@ -14,6 +14,8 @@
 The compiled engine is 0.3's (design §6.2).
 """
 
+from __future__ import annotations
+
 from dazsubset._engine import Attrition, NaiveEngine, Ranking, Reference, naive
 
 __all__ = ["Attrition", "NaiveEngine", "Ranking", "Reference", "naive"]

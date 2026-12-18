@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import copy
 import numbers
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -37,6 +37,9 @@ from dazsubset._steps import (
     Step,
     context_arrays,
 )
+
+if TYPE_CHECKING:
+    from dazsubset._rules import Rule, RuleSet
 
 __all__ = [
     "LIMIT",
@@ -344,11 +347,11 @@ def _check_step(kind: str, step: Any) -> Any:
 
 def naive(
     *,
-    enumerate_step: Any = None,
-    filter_step: Any = None,
-    fit_step: Any = None,
-    score_step: Any = None,
-    keep_step: Any = None,
+    enumerate_step: Callable[[Context], Iterable[np.ndarray]] | None = None,
+    filter_step: Callable[[Batch, Context], np.ndarray] | None = None,
+    fit_step: Callable[[Batch, Context], Fitted] | None = None,
+    score_step: Callable[[Batch, Context], np.ndarray] | None = None,
+    keep_step: Keep | None = None,
     batch: int = BATCH,
 ) -> NaiveEngine:
     """The naive engine, from its five steps (design §6.1, §6.3).
@@ -408,7 +411,7 @@ class Run:
     complete: bool
     enumerated: int
     total: int | None
-    rules: Any
+    rules: RuleSet
 
 
 class NaiveEngine:
@@ -469,9 +472,9 @@ class NaiveEngine:
     def __call__(
         self,
         mom: Moments,
-        k: Any,
+        k: int | tuple[int, int],
         *,
-        rules: Any = None,
+        rules: Sequence[Rule] | None = None,
         top: int = 50,
         variants: int = 3,
         seed: int = 0,
@@ -631,7 +634,7 @@ class NaiveEngine:
             rules=ruleset,
         )
 
-    def with_score(self, score: Any) -> NaiveEngine:
+    def with_score(self, score: Callable[[Batch, Context], np.ndarray]) -> NaiveEngine:
         """The same engine with another score step (`ds.search`'s ``rank=``, design §12).
 
         Refused when the engine was given its own score step: the ranking is then

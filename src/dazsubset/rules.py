@@ -10,6 +10,8 @@ terms by `ruleset`, with `admits` (the structural rules), `count` (the subsets t
 admit, without enumerating) and `verdict` (the first rule each subset fails).
 """
 
+from __future__ import annotations
+
 from dazsubset._rules import (
     COLLINEAR,
     NOT_ADMITTED,

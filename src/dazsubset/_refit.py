@@ -24,7 +24,7 @@ import math
 import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import dazmodel as dm
 import numpy as np
@@ -34,6 +34,11 @@ from dazsubset import _criteria, _rules
 from dazsubset._engine import Ranking
 from dazsubset._errors import RefitError
 from dazsubset._moments import Moments
+
+if TYPE_CHECKING:
+    from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+    from dazsubset._rules import Rule
 
 __all__ = [
     "INFERENCE",
@@ -206,7 +211,7 @@ class Finalist:
     _result: Any = field(repr=False)
     _model: dm.Model = field(repr=False)
 
-    def to_statsmodels(self) -> Any:
+    def to_statsmodels(self) -> RegressionResultsWrapper:
         """The refit: statsmodels' OLS results with HAC errors, on the common sample.
 
         The design matrix is ``const``, the fixed terms and the finalist's terms, named
@@ -272,7 +277,7 @@ def finalists(
     df: pd.DataFrame,
     ranking: Ranking,
     *,
-    rules: Any = None,
+    rules: Sequence[Rule] | None = None,
     maxlags: int | None = None,
 ) -> tuple[Finalist, ...]:
     """Refit each entry of a ranking with statsmodels and export it (design §10.1).

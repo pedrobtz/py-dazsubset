@@ -27,7 +27,7 @@ from __future__ import annotations
 import importlib
 import math
 import numbers
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -482,7 +482,7 @@ def max_vif(value: float) -> MaxVIF:
     return MaxVIF(value)
 
 
-def sign(series: str, value: int, *, chain: Any = None) -> Sign:
+def sign(series: str, value: int, *, chain: str | dm.Chain | Iterable[Any] | None = None) -> Sign:
     """The expected sign of a series' coefficients, or of one form of it (design §7.1).
 
     Parameters
@@ -500,7 +500,7 @@ def sign(series: str, value: int, *, chain: Any = None) -> Sign:
     return Sign(series, value, chain=chain)
 
 
-def custom(fn: Any) -> Custom:
+def custom(fn: Callable[[Batch, Context], np.ndarray]) -> Custom:
     """A rule as a function ``fn(batch, ctx)`` giving a boolean mask (design §6.3, §7.2).
 
     Parameters
@@ -945,7 +945,7 @@ def _rules(rules: Any) -> tuple[Rule, ...]:
     return out
 
 
-def ruleset(rules: Any, mom: Moments, sizes: Sequence[int] = ()) -> RuleSet:
+def ruleset(rules: Sequence[Rule] | None, mom: Moments, sizes: Sequence[int] = ()) -> RuleSet:
     """Bind rules to the moments of a search, for sizes `sizes` (design §7.2).
 
     Names are resolved here: a rule's name is a candidate series or a term's name,

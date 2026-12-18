@@ -26,7 +26,7 @@ from dataclasses import dataclass, replace
 from importlib import metadata
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, overload
+from typing import TYPE_CHECKING, Any, overload
 
 import dazmodel as dm
 import numpy as np
@@ -41,6 +41,9 @@ from dazsubset._moments import Moments, moments
 from dazsubset._refit import Finalist, _maxlags
 from dazsubset._space import Sample
 from dazsubset._steps import BIC, EBIC, Families
+
+if TYPE_CHECKING:
+    from dazsubset._rules import Rule
 
 __all__ = ["MAX_MODELS", "Explanation", "SearchResult", "search"]
 
@@ -166,17 +169,17 @@ def _versions() -> dict[str, str | None]:
 def search(
     space: Candidates,
     df: pd.DataFrame,
-    k: Any,
+    k: int | tuple[int, int],
     *,
-    rules: Any = None,
-    rank: Any = None,
+    rules: Sequence[Rule] | None = None,
+    rank: str | EBIC | BIC | None = None,
     top: int = 50,
     variants: int = 3,
-    engine: Any = "naive",
+    engine: str | NaiveEngine = "naive",
     seed: int = 0,
     allow_large: bool = False,
     maxlags: int | None = None,
-    progress: Any = None,
+    progress: bool | Callable[[int, int | None], object] | None = None,
 ) -> SearchResult:
     """Search every subset of the candidates under the rules, and refit the finalists.
 
@@ -820,7 +823,7 @@ class SearchResult(Sequence[Finalist]):
             self._contexts[k] = replace(ctx, sizes=self._sizes)
         return self._contexts[k]
 
-    def explain(self, terms: Sequence[Any]) -> Explanation:
+    def explain(self, terms: Sequence[str] | Sequence[int]) -> Explanation:
         """Why a model is, or is not, in the list (design §10.3).
 
         Fits that one model from the moments and judges it as the search does:

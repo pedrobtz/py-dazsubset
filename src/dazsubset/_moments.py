@@ -29,12 +29,14 @@ from dazsubset._fit import TOL, BatchFit, SubsetFit, check_tol, cholesky, invers
 from dazsubset._space import Term, constant
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from dazsubset._space import BoundCandidates, Sample
 
 __all__ = ["Moments", "moments"]
 
 
-def moments(space: Candidates, df: Any, *, tol: float = TOL) -> Moments:
+def moments(space: Candidates, df: pd.DataFrame, *, tol: float = TOL) -> Moments:
     """The block moments of a declaration's columns on its common sample (design §5.1).
 
     Parameters
