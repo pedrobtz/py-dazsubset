@@ -114,7 +114,8 @@ class _Interrupt:
     `requested`, which the engine reads before each batch; a second raises
     `KeyboardInterrupt` with `forced` set, which ends the call. Elsewhere, and for a
     `KeyboardInterrupt` a step raises, the engine stops where it is caught. The
-    previous handler is restored on exit.
+    previous handler is restored on exit, or `signal.default_int_handler` when it was
+    not installed from Python (#53).
     """
 
     def __init__(self) -> None:
@@ -140,8 +141,12 @@ class _Interrupt:
 
     def __exit__(self, *exc: Any) -> None:
         if self._installed:
-            signal.signal(signal.SIGINT, self._previous)
             self._installed = False
+            # None: the previous handler was not installed from Python (an embedding
+            # interpreter's), which signal.signal cannot restore; Python's default
+            # handler is what a Ctrl-C then needs (#53).
+            previous = signal.default_int_handler if self._previous is None else self._previous
+            signal.signal(signal.SIGINT, previous)
 
 
 def _versions() -> dict[str, str | None]:

@@ -269,6 +269,31 @@ def test_a_second_ctrl_c_ends_the_call_and_restores_the_handler():
     assert signal.getsignal(signal.SIGINT) is before
 
 
+@pytest.mark.skipif(not main_thread(), reason="a signal handler is set in the main thread only")
+def test_issue_53_a_handler_not_installed_from_python_is_restored_as_the_default(monkeypatch):
+    # signal.signal returns None for a handler not installed from Python (an embedding
+    # interpreter's); restoring None was a TypeError that left the search's handler in
+    # place. The default handler is restored instead.
+    from dazsubset import _search
+
+    real = signal.signal
+    installed = []
+
+    def embedded(signum, handler):
+        previous = real(signum, handler)
+        installed.append(handler)
+        return None if len(installed) == 1 else previous
+
+    monkeypatch.setattr(_search.signal, "signal", embedded)
+    try:
+        _, _, res = run(5, (1, 2), engine=ds.engine.naive(batch=5), top=3)
+        assert res.complete
+        assert installed[-1] is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    finally:
+        real(signal.SIGINT, signal.default_int_handler)
+
+
 def test_a_keyboard_interrupt_outside_the_main_thread_also_stops_the_search():
     out = {}
 
