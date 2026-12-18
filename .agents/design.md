@@ -213,7 +213,11 @@ Settled 2026-12-17 (Stage 2), where this section left the API open:
   deviation with divisor n. A column constant on the sample is shifted
   by its value and not scaled, so it is exactly zero and the pivot test
   (§5.3) refuses every subset that holds it; dividing by a standard
-  deviation made of rounding would give it unit variance.
+  deviation made of rounding would give it unit variance. Amended
+  2026-12-18 (#41, D37): constant means constant up to rounding, a
+  standard deviation of at most 2^16 ε (about 1.5e-11) of the column's
+  largest absolute value; a target so on the sample is refused at
+  binding (#43).
 - **Blocks** are the sample's periods, by position 0 to n − 1, holdout
   excluded: `mom.block(b)` is `M_b`, and `mom.union(blocks)` is `M_U`
   for distinct positions, a mask or a slice, formed from the rows.
@@ -599,7 +603,10 @@ Settled 2026-12-17 (Stage 3), where this section left the API open:
   "module:qualname", "sha256"}` plus `params` from its `to_dict()` when
   it has one, the hash over `inspect.getsource` of the function or of
   the step's class, None where there is no source. The base classes'
-  `to_dict()` is the instance's public attributes.
+  `to_dict()` is the instance's public attributes. Amended 2026-12-18
+  (#47, D38): a callable bound to values adds `state`, the SHA-256 of
+  those values as JSON data; a `functools.partial` is named and hashed
+  after the function it wraps.
 - **The compiled engine in 0.1.** `engine="compiled"` is a `ValueError`
   saying it is 0.3's; given a custom step (a custom engine step, or a
   `ds.custom` rule), the error names it by
@@ -851,7 +858,8 @@ Settled 2026-12-17 (Stage 4), where this section left the API open:
   "custom", "custom": "module:qualname", "sha256"}`, the step record's
   form (§6.3). `rule_from_dict` refuses unknown and missing keys, and
   rebuilds a custom rule by importing it, refusing it when its source's
-  SHA-256 differs. Values are numbers (`value` a float for the two
+  SHA-256 differs, or when its record's `state` (D38) is not that of the
+  function imported. Values are numbers (`value` a float for the two
   thresholds, an integer for quotas), so equal rules have equal JSON.
 - **Names resolve at the search.** A rule names series and terms (in
   `dazmodel`'s equation form), not positions; the engine binds them to
@@ -1270,7 +1278,10 @@ Settled 2026-12-17 (Stage 6), where this section left the API open:
   fault of the package, not of the data) with `refit`, `stage1` and
   `terms`. A subset the moments refuse as collinear (§5.3), or with no
   residual degree of freedom (K ≥ n), is a `ValueError`: neither has a
-  refit.
+  refit. Amended 2026-12-18 (#42, D40): the export's parity failure on
+  the fitted values is a `ds.RefitError` too, and `ds.search` keeps the
+  ranking, recording a failed leader in `res.refit_errors` rather than
+  raising.
 - **The export** is `dm.from_statsmodels(res, name=, data=df,
   target={"series", "chain"}, terms=)`, `terms` mapping `const` to
   `{"type": "const"}` and each term's name to `Term.to_dazmodel()`.
@@ -1390,10 +1401,12 @@ Settled 2026-12-17 (Stage 7), D34:
   score, its rank if it was scored, and the first rule that rejects it:
   the answer to "why is this model not in the list".
 - **The sidecar.** `res.save(path)` writes the file and
-  `<stem>.results.jsonl` (Parquet when pyarrow is installed) with the
+  `<name>.results.jsonl` (Parquet when pyarrow is installed) with the
   full kept list, and stores the sidecar's SHA-256 in `set.search`, since
   `set.full_results` is not hashed and the list could otherwise be
-  altered or lost unnoticed.
+  altered or lost unnoticed. Amended 2026-12-18 (#39, #40, D39):
+  `<name>` is the file's whole name (`x.json.results.jsonl`), and the
+  two are written together or not at all.
 
 Settled 2026-12-17 (Stage 7), D34:
 
@@ -1414,7 +1427,10 @@ Settled 2026-12-17 (Stage 7), D34:
   the fixed series and every candidate series, an excluded one included,
   D32) over every period of the frame: the periods as text (`"2005Q1"`),
   the values as floats, a missing one as null. Neither the column order
-  nor the dtype reaches it.
+  nor the dtype reaches it. Amended 2026-12-18 (#45): an infinity is the
+  text `"inf"` or `"-inf"`, since the binding refuses one only where a
+  chain reads it (§5.2) and JSON holds none; a finite frame's
+  fingerprint is unchanged.
 - **`res.explain(terms)`** returns a `ds.Explanation`, judging the model
   as the search does: its size first (`"not searched"`), then the
   structural rules in a fixed order (`exclude`, `require`,
@@ -1965,6 +1981,71 @@ Each decision has its date and, where it came from the review of
   RSS by less than the allowance (a sample a row short at
   1 − R² < 1e-10) passes, which no check on an RSS known only to that
   rounding can catch, and shows on every other search.
+- **D37 (2026-12-18, #41, #43), constant up to rounding:** a column of
+  `[F, X, y]` is constant on the sample when its standard deviation
+  (divisor n) is at most `CONSTANT = 2^16 ε`, about 1.5e-11, of its
+  largest absolute value there (`_space.constant`): a candidate so is
+  set to exactly zero and refused in every subset by the pivot test, as
+  an exactly constant one was; a fixed term so is refused by name; a
+  target so is refused by `bind` with `ds.CandidatesError` when the
+  sample has two periods or more (§5.1). The differences of `5 + 0.1 t`
+  have a spread of 5e-16 that standardisation turned into unit
+  variance, so the term was scored and its refit failed; `3 + 1e-13 t`
+  spreads over 1,700 ε, and the differences of a level near 1e4 over
+  about 45,000 ε. 2^16 ε leaves a column 16 bits of resolution, far
+  finer than any series measured; a constant target ran the whole search
+  and then failed the export on a score of −∞.
+- **D38 (2026-12-18, #47), the values a custom step or rule is bound
+  to:** its record adds `state`, the SHA-256 of `dm.canonical` of the
+  values it is bound to, when there are any: a `functools.partial`'s
+  `args` and `keywords` (named and hashed after the function it wraps),
+  a function's closure cells by name, its defaults and keyword defaults;
+  NumPy values as their values, an array with its dtype and shape, a
+  callable by its name, source hash and own state, an object with
+  `to_dict()` by its class and that dict. A bound value that is not
+  JSON data is refused before the search (a `ValueError` for a step, a
+  `ds.RuleError` for a rule), and `rule_from_dict` refuses a record
+  whose state the imported function does not have (§6.3, §7.2). Two
+  partials of one function, or two closures of one factory, recorded
+  one name and one source hash, so different filters shared a search id
+  and a set id, against D17; a record without bound values is as
+  before, so no id of a plain function moves. A callable object's own
+  attributes are recorded only through its `to_dict()`, as before.
+- **D39 (2026-12-18, #39, #40), the sidecar's name and the save:** the
+  sidecar of `x.json` is `x.json.results.<format>`, the file's whole name,
+  not its stem; `save` writes the sidecar and the file to temporary files
+  beside them, flushed to disk, then moves the sidecar into place (the
+  earlier one kept aside) and the file after it, putting the earlier
+  sidecar back if the file cannot be moved, and refuses a path that is a
+  directory before writing anything (§10.3). `x.json` and `x.dazmodel`
+  shared `x.results.parquet`, so the second save replaced the first
+  file's results unnoticed; and a save that failed at the file (a
+  read-only file, a directory, Ctrl-C) left a sidecar whose hash its
+  file did not record. `os.replace` is atomic on one file system, so a
+  reader sees the earlier file or the new one, whole; the two moves are
+  not one, and a crash between them leaves the new sidecar beside the
+  earlier file, which its hash then shows.
+- **D40 (2026-12-18, #42), a family leader whose refit fails:**
+  `dm.from_statsmodels`' parity check failing on the fitted values alone
+  (the columns rebuilt from the frame) is a `ds.RefitError` with the
+  terms, as a failed RSS check is; `ds.finalists` raises the first, but
+  `ds.search` goes on: such a leader is not a finalist, its error is in
+  `res.refit_errors` (rank order), with a `RuntimeWarning` naming the
+  terms; the finalists are ranked 1, 2, ... among the rest; `table` and
+  `by_size` show it as `"refit failed"`, `explain` gives that status
+  with the error, and `set.search.refit_failed` lists the terms, written
+  only when there are any, so no other file changes. A failed RSS check
+  whose raw design has a condition number above `RSS_TOL / ε` (about
+  4.5e7) says to centre or rescale the series instead of "please report
+  it" (§10.1, amending D31 and D33). The refit fits the raw columns (D31,
+  D36): a column far from zero for its spread (`z + 1e6` on
+  `brute.generate`'s seed 3) is well conditioned standardised, so the
+  moments score it right, but not raw, and from 1e6 the parity check,
+  from 1e8 statsmodels' pinv, failed after the whole search and lost
+  the result. A check before the search cannot know which fitted
+  coefficients the parity check will meet, and a family without a
+  finalist is the honest answer; the next member is not promoted, since
+  it was not the family's best.
 
 ## 16. Roadmap
 

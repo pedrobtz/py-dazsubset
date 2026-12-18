@@ -69,7 +69,7 @@ def test_the_file_loads_and_is_valid_under_dazmodels_schema(tmp_path, fmt):
     ms = dm.load(path)
     assert list(ms.names) == ["y-1", "y-2", "y-3"]
     assert ms.set["kind"] == "search"
-    assert ms.set["full_results"] == f"default_rate_search.results.{fmt}"
+    assert ms.set["full_results"] == f"default_rate_search.json.results.{fmt}"
     assert ms.set["search"]["results"]["format"] == fmt
     assert len(res) == 4  # 3 of them written
     for m, f in zip(ms, res[:3], strict=True):
@@ -136,7 +136,7 @@ def rows_on_disk(side, fmt):
 def test_the_sidecar_holds_the_kept_list_and_its_hash_is_in_the_file(tmp_path, fmt):
     res, path = saved(tmp_path, n=2)
     results = dm.load(path).set["search"]["results"]
-    side = tmp_path / f"default_rate_search.results.{fmt}"
+    side = tmp_path / f"default_rate_search.json.results.{fmt}"
     data, rows = rows_on_disk(side, fmt)
     assert results["sha256"] == hashlib.sha256(data).hexdigest()
     assert results["rows"] == len(rows) == len(res.ranking) == 8
@@ -157,7 +157,9 @@ def test_the_sidecar_holds_the_kept_list_and_its_hash_is_in_the_file(tmp_path, f
 def test_the_sidecar_bytes_depend_on_the_values_alone(tmp_path, fmt):
     a, _ = saved(tmp_path / "a")
     b, _ = saved(tmp_path / "b")
-    sides = [(tmp_path / d / f"default_rate_search.results.{fmt}").read_bytes() for d in ("a", "b")]
+    sides = [
+        (tmp_path / d / f"default_rate_search.json.results.{fmt}").read_bytes() for d in ("a", "b")
+    ]
     assert sides[0] == sides[1]
     assert a.search["results"] == b.search["results"]
 
@@ -254,11 +256,112 @@ def test_save_takes_a_path_and_returns_nothing(tmp_path):
     assert (tmp_path / "s.json").exists()
 
 
-def test_the_sidecar_is_named_after_the_files_stem(tmp_path):
+def test_issue_40_the_sidecar_is_named_after_the_files_full_name(tmp_path):
     _, _, res = run(21, 1, top=1)
     res.save(tmp_path / "review.2026.json")
     fmt = res.search["results"]["format"]
-    assert (tmp_path / f"review.2026.results.{fmt}").exists()
+    assert (tmp_path / f"review.2026.json.results.{fmt}").exists()
     assert (
-        dm.load(tmp_path / "review.2026.json").set["full_results"] == f"review.2026.results.{fmt}"
+        dm.load(tmp_path / "review.2026.json").set["full_results"]
+        == f"review.2026.json.results.{fmt}"
     )
+
+
+def consistent(path):
+    """The file's search id, and whether its sidecar's SHA-256 is the one it records."""
+    ms = dm.load(path)
+    side = path.with_name(ms.set["full_results"])
+    data = side.read_bytes()
+    return ms.set["search"]["id"], hashlib.sha256(data).hexdigest() == (
+        ms.set["search"]["results"]["sha256"]
+    )
+
+
+def test_issue_40_two_files_of_one_stem_keep_their_own_sidecars(tmp_path):
+    # x.json and x.dazmodel both wrote x.results.<fmt>, so the second save replaced
+    # the first file's results without a word. Oracle: hashlib of each sidecar against
+    # the hash its own file records.
+    _, _, a = run(21, 1, top=1)
+    _, _, b = run(21, (1, 2), top=2)
+    a.save(tmp_path / "x.json")
+    b.save(tmp_path / "x.dazmodel")
+    assert consistent(tmp_path / "x.json") == (a.id, True)
+    assert consistent(tmp_path / "x.dazmodel") == (b.id, True)
+    assert a.id != b.id
+
+
+def test_issue_39_a_save_that_fails_leaves_the_earlier_file_and_sidecar_as_they_were(
+    tmp_path, monkeypatch
+):
+    # The sidecar and the file were each written straight to their paths, so a save
+    # failing at the file left B's sidecar beside A's file. Both are now written to
+    # temporaries and moved into place together, the sidecar put back if the file
+    # cannot be. Oracle: the bytes of the earlier pair, read before the failed save.
+    _, _, a = run(21, 1, top=1)
+    _, _, b = run(21, (1, 2), top=2)
+    path = tmp_path / "r.json"
+    a.save(path)
+    fmt = a.search["results"]["format"]
+    side = tmp_path / f"r.json.results.{fmt}"
+    before = {p.name: p.read_bytes() for p in (path, side)}
+    real = _search.os.replace
+
+    def fail_at(stage):
+        failed = []
+
+        def replace(src, dst):  # the first move to the file, or to the sidecar, fails
+            if not failed and str(dst).endswith(".json" if stage == "file" else f".{fmt}"):
+                failed.append(dst)
+                raise PermissionError(f"cannot replace {dst}")
+            return real(src, dst)
+
+        return replace
+
+    for stage in ("file", "sidecar"):
+        monkeypatch.setattr(_search.os, "replace", fail_at(stage))
+        with pytest.raises(PermissionError):
+            b.save(path)
+        monkeypatch.setattr(_search.os, "replace", real)
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+        assert consistent(path) == (a.id, True)
+    # A failure while writing the file's bytes, before anything is moved.
+    original = _search._temporary
+    calls = []
+
+    def second_fails(final, data):
+        calls.append(final)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        return original(final, data)
+
+    monkeypatch.setattr(_search, "_temporary", second_fails)
+    with pytest.raises(OSError, match="disk full"):
+        b.save(path)
+    monkeypatch.setattr(_search, "_temporary", original)
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+    # A temporary that cannot be written is removed.
+    with pytest.raises(TypeError):
+        _search._temporary(tmp_path / "t.json", "not bytes")
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
+    # And with nothing before: no file and no sidecar are left.
+    monkeypatch.setattr(_search.os, "replace", fail_at("file"))
+    with pytest.raises(PermissionError):
+        b.save(tmp_path / "new.json")
+    monkeypatch.setattr(_search.os, "replace", real)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
+    # A save that succeeds replaces both, consistently.
+    b.save(path)
+    assert consistent(path) == (b.id, True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(before)
+
+
+def test_issue_39_a_path_that_is_a_directory_is_refused_before_anything_is_written(tmp_path):
+    _, _, res = run(21, 1, top=1)
+    (tmp_path / "d.json").mkdir()
+    with pytest.raises(IsADirectoryError, match=r"d\.json"):
+        res.save(tmp_path / "d.json")
+    assert [p.name for p in tmp_path.iterdir()] == ["d.json"]
+    assert list((tmp_path / "d.json").iterdir()) == []
+    with pytest.raises(FileNotFoundError):
+        res.save(tmp_path / "no" / "such" / "s.json")
+    assert [p.name for p in tmp_path.iterdir()] == ["d.json"]

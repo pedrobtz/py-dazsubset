@@ -77,12 +77,25 @@ def read_series(bound: Any) -> list[str]:
     return sorted(names)
 
 
+def _value(v: float) -> float | str | None:
+    if math.isnan(v):
+        return None
+    if math.isinf(v):
+        return "inf" if v > 0 else "-inf"
+    return float(v)
+
+
 def fingerprint(df: pd.DataFrame, series: Sequence[str]) -> str:
-    """``dazsubset.frame/1:<sha256>`` of the frame's periods and these series (design §10.3)."""
+    """``dazsubset.frame/1:<sha256>`` of the frame's periods and these series (design §10.3).
+
+    A missing value is null, and an infinity the text ``"inf"`` or ``"-inf"`` (#45):
+    the binding refuses one only where a chain reads it (design §5.2), and JSON holds
+    no infinity. A finite frame's document is unchanged.
+    """
     columns = {}
     for name in series:
         values = df[name].to_numpy(dtype="float64", na_value=np.nan)
-        columns[name] = [None if math.isnan(v) else float(v) for v in values.tolist()]
+        columns[name] = [_value(v) for v in values.tolist()]
     doc = {"format": FRAME, "periods": [str(p) for p in df.index], "columns": columns}
     return f"{FRAME}:{_hash(doc)}"
 

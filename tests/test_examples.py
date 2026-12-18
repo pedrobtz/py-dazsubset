@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
 MACRO = EXAMPLES / "macro.csv"
 SEARCH = EXAMPLES / "default_rate_search.json"
-SIDECAR = EXAMPLES / "default_rate_search.results.jsonl"
+SIDECAR = EXAMPLES / "default_rate_search.json.results.jsonl"
 SCRIPT = ROOT / "tools" / "make_examples.py"
 
 

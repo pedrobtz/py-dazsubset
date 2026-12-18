@@ -15,10 +15,12 @@ import io
 import math
 import os
 import platform
+import secrets
 import signal
 import sys
 import threading
 import time
+import warnings
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from importlib import metadata
@@ -30,12 +32,13 @@ import dazmodel as dm
 import numpy as np
 import pandas as pd
 
-from dazsubset import _audit, _criteria, _engine, _rules
+from dazsubset import _audit, _criteria, _engine, _refit, _rules
 from dazsubset._candidates import Candidates
 from dazsubset._engine import NaiveEngine, Ranking, describe
+from dazsubset._errors import RefitError
 from dazsubset._fit import ols
 from dazsubset._moments import Moments, moments
-from dazsubset._refit import Finalist, _maxlags, finalists
+from dazsubset._refit import Finalist, _maxlags
 from dazsubset._space import Sample
 from dazsubset._steps import BIC, EBIC, Families
 
@@ -216,7 +219,10 @@ def search(
     SearchResult
         The finalists in rank order, with the full kept list. Ctrl-C during the
         search stops it at the next batch and gives a result marked incomplete,
-        which cannot be saved.
+        which cannot be saved. A family leader whose refit fails (design §10.1:
+        statsmodels' RSS is not the moments', or `dazmodel` cannot rebuild its
+        fitted values) is not a finalist: its `RefitError` is in
+        ``refit_errors``, with a `RuntimeWarning` (#42).
 
     Raises
     ------
@@ -224,8 +230,6 @@ def search(
         A frame the declaration cannot be bound to (design §5.2, §7.1).
     RuleError
         Rules the candidates cannot hold (design §7.2).
-    RefitError
-        A refit whose RSS is not the stage-1 RSS (design §10.1).
     ValueError
         ``engine="compiled"``, a space above 1e9 subsets without `allow_large`, a
         size whose criterion has no residual, `rank` given twice, or a step's
@@ -290,7 +294,19 @@ def search(
         chosen = ranking.leaders()
     else:  # a keep step without families: the first `top` of the ranked list
         chosen = ranking.take(range(min(top, len(ranking))))
-    refits = finalists(mom, df, chosen, rules=given, maxlags=lags) if len(chosen) else ()
+    refits: tuple[Finalist, ...] = ()
+    failed: tuple[RefitError, ...] = ()
+    if len(chosen):
+        refits, failed = _refit.refits(mom, df, chosen, rules=given, maxlags=lags)
+    if failed:
+        of = "family leaders" if ranking.family is not None else "models refitted"
+        warnings.warn(
+            f"the refits of {len(failed)} of the {len(chosen)} {of} failed, so their "
+            f"families have no finalist: [{'], ['.join(', '.join(e.terms) for e in failed)}]; "
+            "res.refit_errors says why (#42)",
+            RuntimeWarning,
+            stacklevel=2,
+        )
     return SearchResult(
         id=search_id,
         fingerprint=data,
@@ -305,6 +321,7 @@ def search(
         seed=seed,
         ranking=ranking,
         finalists=refits,
+        refit_errors=failed,
         complete=run.complete,
         replayable=bool(record["replayable"]) and run.rules.replayable,
         run={
@@ -335,7 +352,8 @@ class Explanation:
     k : int
         Its searched terms: those the rules do not require.
     status : str
-        ``"finalist"`` (the best member of a kept family), ``"kept"`` (another
+        ``"finalist"`` (the best member of a kept family), ``"refit failed"`` (the
+        best member of a kept family, whose refit failed, #42), ``"kept"`` (another
         member of a kept family), ``"not kept"`` (it passes every rule, but the
         keep step kept better ones), ``"rejected"`` (a rule, the filter step or the
         pivot test rejects it) or ``"not searched"`` (k outside the sizes searched).
@@ -408,6 +426,9 @@ class SearchResult(Sequence[Finalist]):
         reference rows.
     finalists : tuple of Finalist
         The best member of each kept family, refitted (design §10.1).
+    refit_errors : tuple of RefitError
+        The best members whose refit failed, in rank order (#42): their families
+        have no finalist, and each error names its terms.
     moments : Moments
         The moments the search ran on, with the binding (``moments.bound``).
     sample : Sample
@@ -421,7 +442,7 @@ class SearchResult(Sequence[Finalist]):
 
     Parameters
     ----------
-    id, fingerprint, inputs, moments, ranking, finalists, complete, replayable, run
+    id, fingerprint, inputs, moments, ranking, finalists, refit_errors, complete, replayable, run
         As the attributes.
     engine : ds.engine.NaiveEngine
         The engine that ran, with its score step.
@@ -457,6 +478,7 @@ class SearchResult(Sequence[Finalist]):
         replayable: bool,
         run: dict[str, Any],
         progress: tuple[int, int | None],
+        refit_errors: tuple[RefitError, ...] = (),
     ) -> None:
         put = object.__setattr__
         put(self, "_id", id)
@@ -478,6 +500,9 @@ class SearchResult(Sequence[Finalist]):
         put(self, "_progress", progress)
         put(self, "_entry", {tuple(idx): i + 1 for i, idx in enumerate(ranking.idx)})
         put(self, "_rank", {f.idx: f.rank for f in finalists})
+        put(self, "_refit_errors", tuple(refit_errors))
+        where = {tuple(t): tuple(i) for t, i in zip(ranking.terms, ranking.idx, strict=True)}
+        put(self, "_failed", {where[tuple(e.terms)]: e for e in refit_errors})
         put(self, "_contexts", {})
 
     def __setattr__(self, name: str, value: Any) -> None:
@@ -547,6 +572,11 @@ class SearchResult(Sequence[Finalist]):
         return self._finalists
 
     @property
+    def refit_errors(self) -> tuple[RefitError, ...]:
+        """The best members of kept families whose refit failed, in rank order (#42)."""
+        return self._refit_errors
+
+    @property
     def moments(self) -> Moments:
         """The moments the search ran on."""
         return self._moments
@@ -584,7 +614,11 @@ class SearchResult(Sequence[Finalist]):
                 {
                     "rank": rank if rank is not None else _NA,
                     "entry": i + 1,
-                    "kind": "finalist" if rank is not None else "variant",
+                    "kind": "finalist"
+                    if rank is not None
+                    else "refit failed"
+                    if idx in self._failed
+                    else "variant",
                     "family": int(r.family[i]) if r.family is not None else _NA,
                     "k": int(r.k[i]),
                     "terms": tuple(r.terms[i]),
@@ -628,7 +662,8 @@ class SearchResult(Sequence[Finalist]):
             list), ``kind`` (``"finalist"``), ``family``, ``k``, ``terms``, and its
             stage-1 ``score``, ``aic``, ``bic`` and ``rss`` (statsmodels' numbers,
             design §8.1); ``also``, the terms of the other kept members of its
-            family, which also fit. Then the reference rows, unranked: ``kind``
+            family, which also fit. Then, unranked, the best members whose refit
+            failed (``kind`` ``"refit failed"``, #42), and the reference rows: ``kind``
             ``"fixed"`` (the constant and the fixed terms) and, when the rules
             require terms, ``"required"``; their score is their BIC when the score
             is BIC or EBIC (τ_0 = 1), NaN otherwise.
@@ -636,8 +671,8 @@ class SearchResult(Sequence[Finalist]):
         r = self._ranking
         family = None if r.family is None else r.family.tolist()
         rows = []
-        for f in self._finalists:
-            i = self._entry[f.idx] - 1
+        failed = sorted(self._entry[idx] - 1 for idx in self._failed)
+        for i in [self._entry[f.idx] - 1 for f in self._finalists] + failed:
             row = self._rows([i])[0]
             also: tuple[tuple[str, ...], ...] = ()
             if family is not None:
@@ -675,8 +710,9 @@ class SearchResult(Sequence[Finalist]):
         Returns
         -------
         pandas.DataFrame
-            The columns of `table` but ``also``; ``kind`` is ``"finalist"`` or
-            ``"variant"``, and ``rank`` is the finalist rank or missing.
+            The columns of `table` but ``also``; ``kind`` is ``"finalist"``,
+            ``"refit failed"`` (#42) or ``"variant"``, and ``rank`` is the finalist
+            rank or missing.
         """
         if isinstance(k, bool) or not isinstance(k, int | np.integer):
             raise TypeError(f"k is a size, an integer, not {k!r}")
@@ -869,6 +905,13 @@ class SearchResult(Sequence[Finalist]):
             if rank is not None:
                 where = "" if family is None else f", family {family}'s best member"
                 return out("finalist", f"finalist {rank}{where}, entry {entry}", score=score)
+            if row in self._failed:
+                where = "" if family is None else f"family {family}'s best member, "
+                return out(
+                    "refit failed",
+                    f"{where}entry {entry}, but not a finalist: {self._failed[row]}",
+                    score=score,
+                )
             where = "" if family is None else f", a variant of family {family}"
             return out("kept", f"kept at entry {entry}{where}", score=score)
         score = float(batch.score[0])
@@ -980,14 +1023,19 @@ class SearchResult(Sequence[Finalist]):
             "counts": {str(k): a.to_dict() for k, a in r.attrition.items()},
             "finalists": len(self._finalists),
             "results": {"format": fmt, "rows": rows, "sha256": _audit.sha256(data)},
-        }
+        } | ({"refit_failed": [list(e.terms) for e in self._refit_errors]} if self._failed else {})
 
     def _modelset(
         self, n: Any, sidecar: tuple[str, bytes, int], full_results: str | None
     ) -> dm.ModelSet:
         count = _models(n)
         if not self._finalists:
-            raise ValueError("the search has no finalist: no model passed the rules, so no file")
+            why = (
+                "the refit of every family leader failed (res.refit_errors)"
+                if self._failed
+                else "no model passed the rules"
+            )
+            raise ValueError(f"the search has no finalist: {why}, so no file")
         chosen = self._finalists[:count]
         provenance = {"search": self._id, "data": self._fingerprint}
         models = [f.to_dazmodel(provenance=provenance) for f in chosen]
@@ -1036,10 +1084,13 @@ class SearchResult(Sequence[Finalist]):
         """Write the file and its sidecar (design §10.2, §10.3).
 
         The file is `to_modelset(n)` with ``set.full_results`` naming the sidecar,
-        ``<stem>.results.parquet`` when pyarrow is installed, else
-        ``<stem>.results.jsonl``, written beside it with the full kept list, whose
-        SHA-256 ``set.search.results`` holds. Nothing is written when the file would
-        be refused (more than `dazmodel`'s 64 MiB).
+        ``<name>.results.parquet`` when pyarrow is installed, else
+        ``<name>.results.jsonl`` (``<name>`` the file's whole name, so
+        ``x.json.results.jsonl``, #40), written beside it with the full kept list,
+        whose SHA-256 ``set.search.results`` holds. Both are written to temporary
+        files beside them and then moved into place, the sidecar first; a save that
+        fails leaves the earlier file and sidecar as they were (#39). Nothing is
+        written when the file would be refused (more than `dazmodel`'s 64 MiB).
 
         Parameters
         ----------
@@ -1056,18 +1107,75 @@ class SearchResult(Sequence[Finalist]):
             `n` below 1 or above 1,000, or no finalist.
         dazmodel.ValidationError
             A file larger than `dazmodel` reads.
+        IsADirectoryError
+            `path` is a directory.
+        OSError
+            The file or the sidecar cannot be written; the earlier ones are kept.
         """
         self._writable("an incomplete search is not saved")
         if not isinstance(path, str | os.PathLike):
             raise TypeError(f"save takes a path, not {path!r}: the sidecar is written beside it")
         target = Path(path)
+        if target.is_dir():
+            raise IsADirectoryError(f"save writes a file, and {str(target)!r} is a directory")
         fmt, data, rows = self._sidecar()
-        side = target.with_name(f"{target.stem}.results.{fmt}")
+        side = target.with_name(f"{target.name}.results.{fmt}")
         ms = self._modelset(n, (fmt, data, rows), side.name)
         buf = io.BytesIO()
         ms.save(buf)  # refuses a file dazmodel would not read, before anything is written
-        side.write_bytes(data)
-        target.write_bytes(buf.getvalue())
+        _write_pair(side, data, target, buf.getvalue())
+
+
+def _temporary(final: Path, data: bytes) -> Path:
+    """`data` written and flushed to disk in a new file beside `final`, which it names."""
+    for _ in range(100):
+        tmp = final.with_name(f".{final.name}.{secrets.token_hex(6)}.tmp")
+        try:
+            handle = open(tmp, "xb")  # noqa: SIM115 - closed below, removed on failure
+        except FileExistsError:  # pragma: no cover - 48 random bits taken
+            continue
+        try:
+            with handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return tmp
+    raise FileExistsError(f"no free temporary name beside {final}")  # pragma: no cover
+
+
+def _write_pair(side: Path, side_data: bytes, target: Path, data: bytes) -> None:
+    """Write the sidecar and the file together, or leave both as they were (#39).
+
+    Both are written to temporaries in their directory first. Then the sidecar is
+    moved into place (the earlier one kept aside) and the file after it; if the file
+    cannot be moved, the earlier sidecar is put back. ``os.replace`` is atomic on one
+    file system, so a reader sees the earlier file or the new one, whole.
+    """
+    tmp_side = _temporary(side, side_data)
+    tmp_file: Path | None = None
+    backup: Path | None = None
+    try:
+        tmp_file = _temporary(target, data)
+        if side.exists():
+            backup = _temporary(side, b"")
+            os.replace(side, backup)
+        try:
+            os.replace(tmp_side, side)
+            os.replace(tmp_file, target)
+        except BaseException:
+            if backup is not None:
+                os.replace(backup, side)
+                backup = None
+            elif not tmp_side.exists():  # the new sidecar was moved into place
+                side.unlink(missing_ok=True)
+            raise
+    finally:
+        for leftover in (tmp_side, tmp_file, backup):
+            if leftover is not None:
+                leftover.unlink(missing_ok=True)
 
 
 def _models(n: Any) -> int:

@@ -421,3 +421,33 @@ def test_a_bound_space_reports_its_size_and_sample():
     X = bound.X
     X.iloc[0, 0] = 99.0  # a copy: the bound space keeps its columns
     assert bound.X.iloc[0, 0] != 99.0
+
+
+def test_issue_44_two_terms_with_one_name_are_refused_naming_both_series():
+    # A series literally named "diff(x, lag=1)" as it stands and series x through
+    # diff(lag=1) are both diff(x, lag=1)[t]: one column would overwrite the other,
+    # and two equations would share a model id. Oracle: the names written by hand.
+    df = frame(4, ["y", "x", "diff(x, lag=1)"], n=20)
+    space = ds.Candidates("y", chains={"x": ["diff(lag=1)"], "*": [""]}, lags={"*": [0]})
+    with pytest.raises(ds.CandidatesError) as err:
+        space.bind(df)
+    message = str(err.value)
+    assert "diff(x, lag=1)[t]" in message
+    assert "'x'" in message and "'diff(x, lag=1)'" in message
+    assert err.value.series in {"x", "diff(x, lag=1)"}
+    with pytest.raises(ds.CandidatesError, match=r"diff\(x, lag=1\)\[t\]"):
+        ds.moments(space, df)
+    # The same collision with the target, and with a fixed series.
+    df2 = frame(5, ["x", "diff(x, lag=1)", "z"], n=20)
+    with pytest.raises(ds.CandidatesError, match=r"diff\(x, lag=1\)\[t\]"):
+        ds.Candidates(
+            "diff(x, lag=1)", target_chain="", chains={"*": ["diff(lag=1)"]}, lags={"*": [0]}
+        ).bind(df2)
+    fixed = ds.Candidates(
+        "z", chains={"*": ["diff(lag=1)"]}, lags={"*": [0]}, fixed=["diff(x, lag=1)"]
+    )
+    with pytest.raises(ds.CandidatesError, match=r"diff\(x, lag=1\)\[t\]"):
+        fixed.bind(df2)
+    # Distinct names still bind: x as it stands is x[t].
+    plain = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
+    assert [t.name for t in plain.bind(df).terms] == ["diff(x, lag=1)[t]", "x[t]"]

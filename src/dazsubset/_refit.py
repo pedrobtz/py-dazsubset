@@ -36,12 +36,14 @@ from dazsubset._moments import Moments
 
 __all__ = [
     "INFERENCE",
+    "RAW_CONDITION",
     "RSS_ROUNDING",
     "RSS_TOL",
     "Finalist",
     "check_rss",
     "finalists",
     "newey_west",
+    "refits",
     "rounding_scale",
 ]
 
@@ -72,24 +74,52 @@ def newey_west(n: int) -> int:
     return math.floor(4 * (n / 100) ** (2 / 9))
 
 
-def check_rss(refit: float, stage1: float, terms: tuple[str, ...], *, rounding: float) -> None:
+RAW_CONDITION = RSS_TOL / float(np.finfo(np.float64).eps)
+"""The raw design's condition number above which a failed refit is put down to its scale.
+
+statsmodels fits the raw columns, accurate to about ``condition * eps``; above
+``RSS_TOL / eps`` (about 4.5e7) that exceeds the RSS check's relative 1e-8, so a
+failure there is the columns' scale, not a fault (#42).
+"""
+
+_RESCALE = (
+    "statsmodels fits the raw columns, which are badly scaled for it (a column far "
+    "from zero for its spread, or of a size far from the others'), though the search "
+    "scored them right standardised; centre or rescale the series (#42)"
+)
+
+
+def check_rss(
+    refit: float,
+    stage1: float,
+    terms: tuple[str, ...],
+    *,
+    rounding: float,
+    condition: float = 1.0,
+) -> None:
     """Refuse a refit whose RSS is not the stage-1 RSS (design §10.1, D36).
 
     The two may differ by ``max(RSS_TOL * stage1, RSS_ROUNDING * rounding)``,
     `rounding` being `rounding_scale` of the subset: a relative 1e-8 of the RSS,
     unless the rounding of the moments' RSS on its own scale is larger. Passes at
-    equality, as the rules' thresholds do (D29); NaN never passes.
+    equality, as the rules' thresholds do (D29); NaN never passes. The message says
+    why: the raw columns' scale when their `condition` number is above
+    `RAW_CONDITION`, otherwise a fault to report.
     """
     refit, stage1, rounding = float(refit), float(stage1), float(rounding)
     limit = max(RSS_TOL * abs(stage1), RSS_ROUNDING * abs(rounding))
     if abs(refit - stage1) <= limit:
         return
+    if condition > RAW_CONDITION:
+        why = f"its raw design's condition number is {condition:.3g}: {_RESCALE}"
+    else:
+        why = "please report it"
     raise RefitError(
         f"the refit of [{', '.join(terms)}] is not the model the search scored: statsmodels' "
         f"RSS is {refit!r} and the RSS from the moments {stage1!r}, which differ by more than "
         f"{limit!r}, the larger of a relative {RSS_TOL:g} and {RSS_ROUNDING:g} times "
         f"TSS (1 + |b|_1)^2 = {rounding!r}, the rounding of the moments (design §10.1, "
-        "D36); please report it",
+        f"D36); {why}",
         refit=refit,
         stage1=stage1,
         terms=tuple(terms),
@@ -264,8 +294,10 @@ def finalists(
     Raises
     ------
     RefitError
-        A refit whose RSS is not the stage-1 RSS to a relative 1e-8, or to
-        ``1e-13 TSS (1 + |b|_1)^2`` when that is larger (D36).
+        The first entry whose refit's RSS is not the stage-1 RSS to a relative
+        1e-8, or to ``1e-13 TSS (1 + |b|_1)^2`` when that is larger (D36), or whose
+        fitted values `dm.from_statsmodels` cannot rebuild from the frame to its
+        1e-10 (#42); `ds.search` goes on past such an entry instead.
     ValueError
         A ranking of other moments, a model with no residual degree of freedom, a
         collinear subset, or `maxlags` below 0.
@@ -283,6 +315,25 @@ def finalists(
         raise TypeError(
             f"df is the pandas DataFrame the moments were bound from, not {type(df).__name__}"
         )
+    done, failed = refits(moments, df, ranking, rules=rules, maxlags=maxlags)
+    if failed:
+        raise failed[0]
+    return done
+
+
+def refits(
+    moments: Moments,
+    df: pd.DataFrame,
+    ranking: Ranking,
+    *,
+    rules: Any = None,
+    maxlags: int | None = None,
+) -> tuple[tuple[Finalist, ...], tuple[RefitError, ...]]:
+    """`finalists`, going on past a refit that fails (#42): the finalists and the failures.
+
+    The finalists are ranked 1, 2, ... in the ranking's order among those whose refit
+    passed; each failure is the `RefitError` of an entry, in the ranking's order.
+    """
     bound = moments.bound
     lags = _maxlags(maxlags, moments.n)
     names = [t.name for t in moments.terms]
@@ -298,25 +349,38 @@ def finalists(
     sign = _rules.ruleset(rules, moments, sizes).sign
     y, F, X = bound.y, bound.F, bound.X
     target = {"series": bound.target.series, "chain": [dict(o) for o in bound.target.chain]}
-    out = []
+    out: list[Finalist] = []
+    failed: list[RefitError] = []
     for i, idx in enumerate(ranking.idx):
         _criteria.parameters(len(idx), moments)
         terms = tuple(ranking.terms[i])
         stage1 = stage1_rss(moments, idx)  # the fit again: tests move this one alone
         rounding = rounding_scale(moments, stage1_fit(moments, idx))
         result = _ols(y, F, X.iloc[:, list(idx)], lags)
-        check_rss(result.ssr, stage1, terms, rounding=rounding)
-        rank = i + 1
-        model = _export(
-            result,
-            df,
-            bound,
-            idx,
-            target,
-            name=f"{bound.target.series}-{rank}",
-            score=float(ranking.score[i]),
-            sign=sign,
-        )
+        rank = len(out) + 1
+        try:
+            check_rss(
+                result.ssr,
+                stage1,
+                terms,
+                rounding=rounding,
+                condition=float(result.condition_number),
+            )
+            model = _export(
+                result,
+                df,
+                bound,
+                idx,
+                target,
+                name=f"{bound.target.series}-{rank}",
+                score=float(ranking.score[i]),
+                sign=sign,
+                stage1=stage1,
+                terms=terms,
+            )
+        except RefitError as err:
+            failed.append(err)
+            continue
         family = None if ranking.family is None else int(ranking.family[i])
         out.append(
             Finalist(
@@ -332,7 +396,7 @@ def finalists(
                 _model=model,
             )
         )
-    return tuple(out)
+    return tuple(out), tuple(failed)
 
 
 def _ols(y: pd.Series, F: pd.DataFrame, X: pd.DataFrame, maxlags: int) -> Any:
@@ -372,14 +436,37 @@ def _export(
     name: str,
     score: float,
     sign: Any,
+    stage1: float,
+    terms: tuple[str, ...],
 ) -> dm.Model:
-    """`dm.from_statsmodels` of the refit, with the annotations `dazsubset` writes."""
+    """`dm.from_statsmodels` of the refit, with the annotations `dazsubset` writes.
+
+    Its parity check failing on the fitted values alone, the columns having been
+    rebuilt from the frame, is a `RefitError` (#42): the raw columns' rounding, not
+    another frame, which fails on a column.
+    """
     from dazsubset import __version__
 
     chosen = [bound.terms[j] for j in idx]
-    terms = {"const": {"type": "const"}}
-    terms |= {t.name: t.to_dazmodel() for t in [*bound.fixed, *chosen]}
-    model = dm.from_statsmodels(result, name=name, data=df, target=target, terms=terms)
+    mapping = {"const": {"type": "const"}}
+    mapping |= {t.name: t.to_dazmodel() for t in [*bound.fixed, *chosen]}
+    try:
+        model = dm.from_statsmodels(result, name=name, data=df, target=target, terms=mapping)
+    except dm.ValidationError as err:
+        if not all(
+            pointer == "/spec/terms" and message.startswith("the fitted values rebuilt")
+            for pointer, message in err.problems
+        ):
+            raise
+        raise RefitError(
+            f"the refit of [{', '.join(terms)}] passes the RSS check, but dazmodel's parity "
+            f"check cannot rebuild its fitted values from the frame to 1e-10 (dazmodel "
+            f"§10.1: {err.problems[0][1]}): its raw design's condition number is "
+            f"{float(result.condition_number):.3g}; {_RESCALE}",
+            refit=float(result.ssr),
+            stage1=float(stage1),
+            terms=tuple(terms),
+        ) from err
     entry = model.to_dict()
     inputs = entry.setdefault("inputs", {})
     for j, term in zip(idx, chosen, strict=True):

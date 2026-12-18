@@ -65,8 +65,12 @@ class RefitError(RuntimeError):
     statsmodels' RSS of the refit and the stage-1 RSS from the moments differ by
     more than a relative 1e-8, or than the rounding the stage-1 RSS carries on its
     own scale when that is larger (D36): a standing check of the engines against
-    statsmodels. It is a fault in `dazsubset`, not in the data, so it is not a
-    `ValueError`.
+    statsmodels. Or the RSS agree, but `dm.from_statsmodels` cannot rebuild the
+    refit's fitted values from the frame to its 1e-10 (#42). Where the refit's raw
+    design is well conditioned it is a fault in `dazsubset`, not in the data, so it
+    is not a `ValueError`; where it is not, the message says to centre or rescale
+    the series, which the moments, standardised, did not need. `ds.search` records
+    it on the result (``refit_errors``) and goes on; `ds.finalists` raises it.
 
     Parameters
     ----------

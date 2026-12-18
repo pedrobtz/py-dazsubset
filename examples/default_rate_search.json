@@ -695,7 +695,7 @@
         "llf": 185.2892743791258,
         "r2": 0.7725194075202884,
         "r2_adj": 0.7643219086921906,
-        "scale": 0.0025075233193664658,
+        "scale": 0.002507523319366466,
         "score": -335.65434728168844
       },
       "provenance": {
@@ -918,7 +918,7 @@
         "llf": 181.49925070117274,
         "r2": 0.7571582096469653,
         "r2_adj": 0.7506535188339376,
-        "scale": 0.0026529496766386743,
+        "scale": 0.002652949676638674,
         "score": -335.62946637600174
       },
       "provenance": {
@@ -1436,14 +1436,14 @@
         "4": 70000
       }
     },
-    "full_results": "default_rate_search.results.jsonl",
+    "full_results": "default_rate_search.json.results.jsonl",
     "run": {
       "batch": 500000,
       "engine": "naive",
       "evaluated": 74350,
       "platform": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
-      "seconds": 0.1342989709955873,
-      "started": "2026-12-17T17:01:30+00:00",
+      "seconds": 0.12827036797534674,
+      "started": "2026-12-18T09:52:10+00:00",
       "threads": 1,
       "versions": {
         "dazmodel": "0.1.0",

@@ -465,3 +465,38 @@ def test_a_trend_start_that_is_not_a_period_is_refused():
     with pytest.raises(ds.CandidatesError, match="trend") as err:
         ds.Candidates("y", fixed=[ds.trend(start="soon")]).bind(df)
     _fault(err, None, "soon")
+
+
+@pytest.mark.parametrize("case", ["constant", "rounding", "chain"])
+def test_issue_43_a_target_constant_on_the_sample_is_refused_at_bind(case):
+    # A constant target was searched and refitted, and the export then failed on a
+    # score of -inf. It is refused at bind, with the tolerance of the candidates (#41).
+    # Oracle: the target's values on the sample, written by hand.
+    df = frame(3, ["y", "a", "b"], n=30)
+    target_chain = ""
+    if case == "constant":
+        df["y"] = 7.0
+    elif case == "rounding":
+        df["y"] = 7.0 + 1e-14 * np.arange(30)  # 16 eps of 7 a step
+    else:  # a trend, whose difference is 0.1 up to the rounding of the levels
+        df["y"] = 5.0 + 0.1 * np.arange(30)
+        target_chain = "diff(lag=1)"
+    space = ds.Candidates("y", target_chain=target_chain, chains={"*": [""]}, lags={"*": [0]})
+    with pytest.raises(ds.CandidatesError, match=r"the target .* is constant on the sample") as err:
+        space.bind(df)
+    assert err.value.series == "y"
+    with pytest.raises(ds.CandidatesError, match="constant on the sample"):
+        ds.search(space, df, k=1)
+
+
+def test_issue_43_a_target_that_moves_once_or_only_in_the_holdout():
+    df = frame(3, ["y", "a", "b"], n=30)
+    df["y"] = 7.0
+    df.iloc[5, 0] = 7.5
+    space = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]})
+    assert space.bind(df).sample.n == 30  # one move is not constant
+    df.iloc[5, 0] = 7.0
+    df.iloc[-1, 0] = 7.5  # the only move is in the holdout
+    held = ds.Candidates("y", chains={"*": [""]}, lags={"*": [0]}, holdout=1)
+    with pytest.raises(ds.CandidatesError, match="constant on the sample, 2000Q1 to 2007Q1"):
+        held.bind(df)

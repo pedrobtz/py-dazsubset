@@ -36,7 +36,7 @@ import numpy as np
 
 from dazsubset._errors import RuleError
 from dazsubset._fit import ols, readonly
-from dazsubset._records import qualified, source_hash
+from dazsubset._records import Unrepresentable, qualified, source_hash, state
 
 if TYPE_CHECKING:
     from dazsubset._moments import Moments
@@ -380,7 +380,14 @@ class Custom(Rule):
     def to_dict(self) -> dict[str, Any]:
         """The rule as JSON data, which `rule_from_dict` reads back."""
         name, target = qualified(self.fn)
-        return {"rule": "custom", "custom": name, "sha256": source_hash(target)}
+        out = {"rule": "custom", "custom": name, "sha256": source_hash(target)}
+        try:
+            bound = state(self.fn)
+        except Unrepresentable as err:
+            raise RuleError(f"the custom rule's record is not JSON data: {err}") from None
+        if bound is not None:
+            out["state"] = bound  # what it is bound to (#47)
+        return out
 
 
 # --- constructors --------------------------------------------------------------------------
@@ -516,7 +523,7 @@ _KEYS: dict[str, tuple[set[str], set[str]]] = {
     "max_abs_corr": ({"value", "given"}, set()),
     "max_vif": ({"value"}, set()),
     "sign": ({"series", "sign"}, {"chain"}),
-    "custom": ({"custom", "sha256"}, set()),
+    "custom": ({"custom", "sha256"}, {"state"}),
 }
 
 
@@ -570,10 +577,10 @@ def rule_from_dict(d: Mapping[str, Any]) -> Rule:
         return MaxVIF(d["value"])
     if kind == "sign":
         return Sign(d["series"], d["sign"], chain=d.get("chain"))
-    return Custom(_imported(d["custom"], d["sha256"]))
+    return Custom(_imported(d["custom"], d["sha256"], d.get("state")))
 
 
-def _imported(name: Any, sha256: Any) -> Any:
+def _imported(name: Any, sha256: Any, bound: Any = None) -> Any:
     """The function a custom rule's record names, if it imports with the same source."""
     if not isinstance(name, str) or name.count(":") != 1:
         raise RuleError(f"a custom rule names its function as 'module:qualname', not {name!r}")
@@ -593,6 +600,12 @@ def _imported(name: Any, sha256: Any) -> Any:
         raise RuleError(
             f"the custom rule {name} imports, but its source is not the one recorded "
             "(its SHA-256 differs)"
+        )
+    if bound is not None and state(obj) != bound:
+        raise RuleError(
+            f"the custom rule {name} was bound to values (functools.partial arguments, "
+            "captured variables or defaults) that the function it imports does not hold, so "
+            "it cannot be rebuilt from the file alone"
         )
     return obj
 
@@ -636,7 +649,7 @@ class RuleSet:
     one_per_base : bool
     sign : numpy.ndarray of int
         Shape (p,): each term's expected sign, the declaration's with `Sign` rules
-        applied; 0 for none.
+        applied; 0 for none and for an excluded term. ``ctx.sign`` is this array.
     labels : tuple of str
         The data rules, in the order they reject: the keys of the attrition counts.
     """

@@ -130,6 +130,44 @@ def test_the_fingerprint_moves_with_a_value_or_the_periods(change):
     assert a.fingerprint != b.fingerprint
 
 
+def test_issue_45_an_infinite_level_outside_the_sample_is_fingerprinted():
+    # Design §5.2 refuses an infinity only where a chain reads it; the fingerprint
+    # refused one anywhere. It is now the text "inf" or "-inf", which no float is, so
+    # NaN (null), +inf, -inf and every finite value stay distinct, and a finite frame's
+    # fingerprint is the golden one. Oracle: the document written by hand.
+    df = golden_frame()
+    df["b"] = df["b"].astype(float)
+    df.iloc[:4, df.columns.get_loc("b")] = np.nan  # b starts at 2002Q1
+    prints = {}
+    for value in (np.inf, -np.inf, np.nan, 0.5):
+        other = df.copy()
+        other.iloc[0, other.columns.get_loc("a")] = value  # 2001Q1: before the sample
+        res = ds.search(golden_space(), other, 1, top=1)
+        assert res.sample.start == "2002Q2"  # b[t-1] from 2002Q2
+        columns = {
+            name: [
+                None if math.isnan(v) else ("inf" if v > 0 else "-inf") if math.isinf(v) else v
+                for v in other[name].astype(float)
+            ]
+            for name in ("a", "b", "y")
+        }
+        doc = {
+            "format": "dazsubset.frame/1",
+            "periods": [str(p) for p in other.index],
+            "columns": columns,
+        }
+        assert res.fingerprint == "dazsubset.frame/1:" + sha256(doc)
+        prints[value if not math.isnan(value) else "nan"] = res.fingerprint
+    assert len(set(prints.values())) == 4
+    assert ds.search(golden_space(), golden_frame(), 1, top=1).fingerprint == GOLDEN_FINGERPRINT
+    # Read by a chain, an infinity is still refused at bind, naming the series and period.
+    other = df.copy()
+    other.iloc[10, other.columns.get_loc("a")] = np.inf
+    with pytest.raises(ds.CandidatesError) as err:
+        ds.search(golden_space(), other, 1, top=1)
+    assert err.value.series == "a"
+
+
 # --- the search id -----------------------------------------------------------------------
 
 
@@ -368,3 +406,159 @@ class Weighted(ds.steps.Score):
 def test_a_record_that_is_not_json_data_is_refused_before_the_search():
     with pytest.raises(ValueError, match=r"not JSON data.*to_dict"):
         run(35, 1, engine=ds.engine.naive(score=Weighted()))
+
+
+# --- custom steps and rules bound to values (#47) ----------------------------------------
+
+
+def thresholded(batch, ctx, t=True):
+    """A filter step whose behaviour a keyword decides."""
+    keep = np.ones(len(batch.idx), dtype=bool)
+    return keep if t else keep & (np.arange(len(batch.idx)) % 2 == 0)
+
+
+def make_filter(every):
+    def kept(batch, ctx):
+        return np.arange(len(batch.idx)) % every == 0
+
+    return kept
+
+
+def make_rule(lag):
+    def at_most_one(batch, ctx):
+        return (ctx.lag[batch.idx] == lag).sum(axis=1) <= 1
+
+    return at_most_one
+
+
+class Holder:
+    """Not JSON data."""
+
+
+def test_issue_47_steps_and_rules_bound_to_other_values_get_other_ids():
+    # functools.partial and closures of one factory recorded one name and one source
+    # hash whatever they held, so different filters gave one search id (against D17).
+    # Their bound values are now hashed into the record's "state". Oracle: the same
+    # callables built twice with equal values, which must give the same id.
+    import functools
+
+    def search_id(**kw):
+        return run(35, 1, top=1, **kw)[2].id
+
+    partial = functools.partial
+    a = search_id(engine=ds.engine.naive(filter=partial(thresholded, t=True)))
+    b = search_id(engine=ds.engine.naive(filter=partial(thresholded, t=False)))
+    assert a != b
+    assert a == search_id(engine=ds.engine.naive(filter=partial(thresholded, t=True)))
+    c = search_id(engine=ds.engine.naive(filter=make_filter(2)))
+    d = search_id(engine=ds.engine.naive(filter=make_filter(3)))
+    assert c != d and c == search_id(engine=ds.engine.naive(filter=make_filter(2)))
+    e = search_id(rules=[ds.custom(make_rule(0))])
+    f = search_id(rules=[ds.custom(make_rule(1))])
+    assert e != f and e == search_id(rules=[ds.custom(make_rule(0))])
+    g = search_id(rules=[ds.custom(partial(thresholded, t=True))])
+    h = search_id(rules=[ds.custom(partial(thresholded, t=False))])
+    assert g != h
+    # A partial is named and hashed after its function, its arguments in its state.
+    (step,) = [
+        s
+        for s in ds.engine.naive(filter=partial(thresholded, t=1)).to_dict()["steps"]
+        if s["step"] == "filter"
+    ]
+    assert step["custom"] == "test_audit:thresholded"
+    assert (
+        step["sha256"]
+        == hashlib.sha256(__import__("inspect").getsource(thresholded).encode()).hexdigest()
+    )
+    assert len(step["state"]) == 64
+    # A plain function keeps the record it had: no state.
+    (step,) = [s for s in ds.engine.naive(fit=halved).to_dict()["steps"] if s["step"] == "fit"]
+    assert set(step) == {"step", "custom", "sha256"}
+    # A rule bound to values is not rebuilt from the file alone.
+    with pytest.raises(ds.RuleError, match="bound to values"):
+        ds.rule_from_dict(ds.custom(partial(thresholded, t=False)).to_dict())
+    with pytest.raises(ds.RuleError, match="not importable"):
+        ds.rule_from_dict(ds.custom(make_rule(0)).to_dict())
+
+
+def test_issue_47_a_step_bound_to_a_value_that_is_not_data_is_refused():
+    holder = Holder()
+
+    def odd(batch, ctx):
+        return np.full(len(batch.idx), holder is not None)
+
+    with pytest.raises(ValueError, match=r"captures holder, a .*Holder.*not JSON data"):
+        run(35, 1, top=1, engine=ds.engine.naive(filter=odd))
+    with pytest.raises(ds.RuleError, match=r"captures holder"):
+        ds.custom(odd).to_dict()
+
+
+def test_issue_47_the_state_covers_what_a_callable_is_bound_to():
+    # Each kind of bound value: equal values give one state, others another, and a
+    # callable bound to none has none. Oracle: pairs built to differ in that value only.
+    import functools
+
+    from dazsubset._records import Unrepresentable, state
+
+    def closure_over(value):
+        def f(batch, ctx):
+            return value
+
+        return f
+
+    def keyword_default(*, w=1):
+        return w
+
+    class Step:
+        def __init__(self, w):
+            self.w = w
+
+        def method(self, batch, ctx):
+            return self.w
+
+        def to_dict(self):
+            return {"w": self.w}
+
+    def recursive():
+        def again(n):
+            return again(n - 1) if n else 0
+
+        return again
+
+    values = [
+        3,
+        2.5,
+        "text",
+        None,
+        np.float64(1.5),
+        np.int64(4),
+        np.arange(3),
+        [1, (2, 3)],
+        {"a": 1},
+        np,
+        thresholded,
+        functools.partial(thresholded, t=False),
+        Step(2),
+    ]
+    states = [state(closure_over(v)) for v in values]
+    assert len(set(states)) == len(states)
+    assert states == [state(closure_over(v)) for v in values]
+    assert state(closure_over(np.arange(3))) != state(closure_over(np.arange(3.0)))
+    assert state(closure_over(Step(2))) != state(closure_over(Step(3)))
+    assert state(halved) is None and state(Step(1).method) is None
+    assert state(keyword_default) is not None
+    assert state(recursive()) == state(recursive())
+    assert state(functools.partial(functools.partial(thresholded, t=False), 1)) is not None
+    for bad in (Holder(), {1: "a"}, float("nan")):
+        with pytest.raises(Unrepresentable):
+            state(closure_over(bad))
+
+    def late():
+        def f():
+            return later  # noqa: F821 - a cell deleted before f is called
+
+        later = None
+        del later
+        return f
+
+    assert state(late()) is not None

@@ -26,7 +26,7 @@ import numpy as np
 from dazsubset._candidates import Candidates
 from dazsubset._errors import CandidatesError
 from dazsubset._fit import TOL, BatchFit, SubsetFit, check_tol, cholesky, inverse, ols, readonly
-from dazsubset._space import Term
+from dazsubset._space import Term, constant
 
 if TYPE_CHECKING:
     from dazsubset._space import BoundCandidates, Sample
@@ -75,24 +75,27 @@ def moments(space: Candidates, df: Any, *, tol: float = TOL) -> Moments:
             bound.y.to_numpy(dtype=np.float64),
         ]
     )
-    shift, scale = _standardisation(columns)
+    shift, scale, flat = _standardisation(columns)
     rows = np.column_stack([np.ones(len(columns)), (columns - shift) / scale])
+    rows[:, 1:][:, flat] = 0.0  # constant up to rounding: exactly zero (#41)
     return Moments(bound, readonly(rows), readonly(shift), readonly(scale), None, tol)
 
 
-def _standardisation(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Each column's mean and standard deviation (divisor n).
+def _standardisation(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each column's mean and standard deviation (divisor n), and which are constant.
 
-    A column constant on the sample is shifted by its value and not scaled, so it is
-    exactly zero and the pivot test refuses every subset that holds it, where
-    dividing by a standard deviation made of rounding would give it unit variance.
+    A column constant on the sample up to rounding (`_space.constant`: a spread of at
+    most 2^16 eps of its size, D37, #41) is shifted by its first value and not scaled,
+    and the caller sets it to exactly zero, so the pivot test refuses every subset that
+    holds it, where dividing by a standard deviation made of rounding would give it
+    unit variance.
     """
     shift = columns.mean(axis=0)
     scale = columns.std(axis=0)
-    constant = np.ptp(columns, axis=0) == 0.0
-    shift[constant] = columns[0, constant]
-    scale[constant] = 1.0
-    return shift, scale
+    flat = constant(columns)
+    shift[flat] = columns[0, flat]
+    scale[flat] = 1.0
+    return shift, scale, flat
 
 
 def _cross(rows: np.ndarray) -> np.ndarray:
