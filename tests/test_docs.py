@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 import dazsubset
+import dazsubset as ds
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "docs" / "great-docs.yml"
@@ -196,3 +197,102 @@ def test_issue_62_the_main_signatures_are_typed_as_documented(name):
 def test_issue_62_every_module_postpones_its_annotations():
     for path in sorted((ROOT / "src" / "dazsubset").glob("*.py")):
         assert "from __future__ import annotations\n" in path.read_text(encoding="utf-8"), path.name
+
+
+# --- Raises and Returns (#59) ------------------------------------------------------------
+
+
+def _raises_directly(fn) -> bool:
+    """Whether a function's own body raises, an abstract stub's bare NotImplementedError aside."""
+    import ast
+    import textwrap
+
+    try:
+        source = textwrap.dedent(inspect.getsource(fn))
+    except (OSError, TypeError):  # a dataclass's generated __init__
+        return False
+    tree = ast.parse(source).body[0]
+    body = [
+        s for s in tree.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))
+    ]
+    if len(body) == 1 and isinstance(body[0], ast.Raise):
+        exc = body[0].exc
+        if exc is not None and ast.unparse(exc) == "NotImplementedError":
+            return False
+    return any(isinstance(n, ast.Raise) and n.exc is not None for n in ast.walk(tree))
+
+
+def _constructors(cls):
+    """A class's own and inherited __init__ and __post_init__ defined in the package."""
+    out = []
+    for attr in ("__init__", "__post_init__"):
+        fn = getattr(cls, attr, None)
+        if inspect.isfunction(fn) and fn.__module__.startswith("dazsubset"):
+            out.append(fn)
+    return out
+
+
+# Public callables that raise through a helper or a class they build, not in their own
+# body: each documents what reaches its caller.
+INDIRECT = [
+    "dazsubset.search",
+    "dazsubset.moments",
+    "dazsubset.require",
+    "dazsubset.exclude",
+    "dazsubset.at_least",
+    "dazsubset.at_most",
+    "dazsubset.max_abs_corr",
+    "dazsubset.max_vif",
+    "dazsubset.sign",
+    "dazsubset.custom",
+    "dazsubset.ebic",
+    "dazsubset.engine.naive",
+    "dazsubset.engine.NaiveEngine.__call__",
+    "dazsubset.rules.Require",
+    "dazsubset.rules.Exclude",
+    "dazsubset.rules.MaxAbsCorr",
+    "dazsubset.rules.MaxVIF",
+]
+
+
+def raisers() -> list[tuple[str, object]]:
+    out = []
+    for qualname, obj in documented():
+        target = obj.fget if isinstance(obj, property) else obj
+        if inspect.isclass(target):
+            if qualname in INDIRECT or any(_raises_directly(fn) for fn in _constructors(target)):
+                out.append((qualname, target))
+        elif _raises_directly(target) or qualname in INDIRECT:
+            out.append((qualname, target))
+    call = ds.engine.NaiveEngine.__call__
+    out.append(("dazsubset.engine.NaiveEngine.__call__", call))
+    return out
+
+
+def test_issue_59_every_public_callable_that_raises_documents_it():
+    missing = [q for q, obj in raisers() if "Raises" not in sections(inspect.getdoc(obj) or "")]
+    assert not missing, f"raises, but has no Raises section: {', '.join(missing)}"
+
+
+def test_issue_59_the_indirect_list_is_of_public_callables_that_raise():
+    # Each entry is a public name, and calling it wrongly raises (an oracle for the list).
+    names = {q for q, _ in documented()} | {"dazsubset.engine.NaiveEngine.__call__"}
+    assert set(INDIRECT) <= names
+    with pytest.raises(ds.RuleError):
+        ds.require("")
+    with pytest.raises(TypeError):
+        ds.engine.naive(fit_step=3)
+    with pytest.raises(ds.RuleError):
+        ds.rules.MaxVIF(0.5)
+
+
+def test_issue_59_every_returns_entry_has_a_description():
+    bare = []
+    for qualname, obj in documented():
+        target = obj.fget if isinstance(obj, property) else obj
+        body = sections(inspect.getdoc(target) or "").get("Returns", "")
+        lines = [line for line in body.splitlines() if line.strip()]
+        for i, line in enumerate(lines):
+            if not line[0].isspace() and (i + 1 == len(lines) or not lines[i + 1][0].isspace()):
+                bare.append(f"{qualname}: {line.strip()}")
+    assert not bare, f"a Returns entry without a description: {'; '.join(bare)}"

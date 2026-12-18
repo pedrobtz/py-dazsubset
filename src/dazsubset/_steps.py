@@ -577,6 +577,13 @@ def ebic(gamma: float = 0.5) -> EBIC:
     ----------
     gamma : float, default 0.5
         A finite number of at least 0: fixed and settable, not a plug-in from p and n.
+
+    Raises
+    ------
+    TypeError
+        A gamma that is not a real number.
+    ValueError
+        A gamma below 0, infinite or NaN.
     """
     return EBIC(gamma)
 

@@ -202,7 +202,13 @@ class Ranking:
         return self.take(np.flatnonzero(self.k == k))
 
     def leaders(self) -> Ranking:
-        """The best member of each family, in rank order: the finalists (design §8.1)."""
+        """The best member of each family, in rank order: the finalists (design §8.1).
+
+        Raises
+        ------
+        ValueError
+            A ranking without families: its keep step is not `ds.steps.Families`.
+        """
         if self.family is None:
             raise ValueError("this ranking has no families: its keep step is not ds.steps.Families")
         _, first = np.unique(self.family, return_index=True)
@@ -372,6 +378,14 @@ def naive(
     NaiveEngine
         Called as ``engine(mom, k, rules=None, top=50, variants=3, seed=0,
         allow_large=False)``.
+
+    Raises
+    ------
+    TypeError
+        A step that is not callable, a step of another kind (``score_step=ds.steps.OLS()``),
+        a keep step that is not a `ds.steps.Keep`, or a batch that is not an integer.
+    ValueError
+        A batch below 1.
     """
     given = {
         "enumerate": enumerate_step,
@@ -644,6 +658,11 @@ class NaiveEngine:
         ----------
         score : Score or callable
             The score step, such as ``ds.ebic(gamma=0.5)`` or ``ds.bic()``.
+
+        Raises
+        ------
+        ValueError
+            An engine given its own score step: the ranking would be given twice.
         """
         if "score" in self._given:
             raise ValueError(

@@ -76,6 +76,11 @@ def trend(start: str | pd.Period) -> Trend:
     -------
     Trend
         The fixed term, which `to_dict` writes as ``{"type": "trend", "start": ...}``.
+
+    Raises
+    ------
+    CandidatesError
+        A start that is neither a non-empty text nor a pandas ``Period``.
     """
     if type(start).__name__ == "Period":
         start = str(start)
@@ -485,6 +490,7 @@ class Candidates:
         Returns
         -------
         BoundCandidates
+            The terms, their columns on the frame and the one common sample.
 
         Raises
         ------

@@ -39,7 +39,7 @@ from dazsubset._errors import RefitError
 from dazsubset._fit import ols
 from dazsubset._moments import Moments, moments
 from dazsubset._refit import Finalist, _maxlags
-from dazsubset._space import Sample
+from dazsubset._space import Sample, Term
 from dazsubset._steps import BIC, EBIC, Families
 
 if TYPE_CHECKING:
@@ -248,6 +248,10 @@ def search(
         (#52); `rank` given twice; or a step's record that is not JSON data.
     NotImplementedError
         ``engine="compiled"``, which is 0.3's (design §6.2, D44).
+    TypeError
+        A `space` that is not `ds.Candidates`, a `df` that is not a DataFrame, a
+        `k`, `top`, `variants`, `seed`, `allow_large`, `maxlags`, `rank`, `engine`
+        or `progress` of the wrong type, or a step that returns the wrong type.
     """
     if not isinstance(space, Candidates):
         raise TypeError(f"search takes a ds.Candidates declaration, not {space!r}")
@@ -727,6 +731,13 @@ class SearchResult(Sequence[Finalist]):
             The columns of `table` but ``also``; ``kind`` is ``"finalist"``,
             ``"refit failed"`` (#42) or ``"variant"``, and ``rank`` is the finalist
             rank or missing.
+
+        Raises
+        ------
+        TypeError
+            A `k` that is not an integer.
+        ValueError
+            A size that was not searched.
         """
         if isinstance(k, bool) or not isinstance(k, int | np.integer):
             raise TypeError(f"k is a size, an integer, not {k!r}")
@@ -780,6 +791,13 @@ class SearchResult(Sequence[Finalist]):
             terms, then each term in the order the models first hold it), with
             HAC standard errors, then ``n``, ``rss``, ``r2``, ``aic`` and ``bic`` of
             the refit and the stage-1 ``score``, under ``estimate``.
+
+        Raises
+        ------
+        TypeError
+            An argument that is not a finalist.
+        ValueError
+            No finalist, or one given twice.
         """
         if not models:
             raise ValueError("compare takes one finalist or more, such as res[0], res[1]")
@@ -823,7 +841,7 @@ class SearchResult(Sequence[Finalist]):
             self._contexts[k] = replace(ctx, sizes=self._sizes)
         return self._contexts[k]
 
-    def explain(self, terms: Sequence[str] | Sequence[int]) -> Explanation:
+    def explain(self, terms: Sequence[str | int | Term] | np.ndarray) -> Explanation:
         """Why a model is, or is not, in the list (design §10.3).
 
         Fits that one model from the moments and judges it as the search does:
@@ -842,6 +860,16 @@ class SearchResult(Sequence[Finalist]):
         Returns
         -------
         Explanation
+            The model's status (``"finalist"``, ``"kept"``, ``"not kept"``,
+            ``"rejected"``, ``"refit failed"``, ``"not searched"``), the rule or
+            step that decided it and why, and its fit from the moments.
+
+        Raises
+        ------
+        TypeError
+            Terms that are not a list of names or positions.
+        ValueError
+            No term, a term that is not a candidate's, or a term given twice.
         """
         mom = self._moments
         if isinstance(terms, str) or not isinstance(terms, Sequence | np.ndarray):

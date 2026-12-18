@@ -248,6 +248,13 @@ class Finalist:
             ``inputs.<series>.expected_sign`` for each candidate series it holds,
             ``fit.score`` and ``provenance.producer`` and ``inference``
             (``"post_selection_naive"``).
+
+        Raises
+        ------
+        TypeError
+            A `provenance` that is not a mapping.
+        ValueError
+            A `provenance` key that is `dazsubset`'s to write (``producer``, ``inference``).
         """
         if name is None and provenance is None:
             return self._model
@@ -316,6 +323,9 @@ def finalists(
     dazmodel.ValidationError, dazmodel.InputError
         A frame that does not reproduce the bound columns, from
         `dm.from_statsmodels`.
+    TypeError
+        A `mom` that is not `ds.Moments`, a `ranking` that is not a `Ranking`, a
+        `df` that is not a DataFrame, or a `maxlags` that is not an integer.
     """
     if not isinstance(mom, Moments):
         raise TypeError(f"finalists refits from ds.Moments (ds.moments(space, df)), not {mom!r}")

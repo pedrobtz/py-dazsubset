@@ -147,6 +147,11 @@ class Require(Rule):
     ----------
     name : str
         A candidate series, or a term in `dazmodel`'s equation form.
+
+    Raises
+    ------
+    RuleError
+        A name that is not a non-empty string.
     """
 
     name: str
@@ -169,6 +174,11 @@ class Exclude(Rule):
     ----------
     name : str
         A candidate series, or a term in `dazmodel`'s equation form.
+
+    Raises
+    ------
+    RuleError
+        A name that is not a non-empty string.
     """
 
     name: str
@@ -243,6 +253,12 @@ class AtLeast(_Quota):
         A number of terms, 0 or more. Required terms count.
     tag, of : str or tuple of str
         One of them: a tag of the declaration, or the series counted, sorted.
+
+    Raises
+    ------
+    RuleError
+        A value that is not an integer of 0 or more; both or neither of `tag` and
+        `of`; an `of` that is not a list of series, lists none or lists one twice.
     """
 
     rule: ClassVar[str] = "at_least"
@@ -258,6 +274,12 @@ class AtMost(_Quota):
         A number of terms, 0 or more. Required terms count.
     tag, of : str or tuple of str
         One of them: a tag of the declaration, or the series counted, sorted.
+
+    Raises
+    ------
+    RuleError
+        A value that is not an integer of 0 or more; both or neither of `tag` and
+        `of`; an `of` that is not a list of series, lists none or lists one twice.
     """
 
     rule: ClassVar[str] = "at_most"
@@ -275,6 +297,11 @@ class MaxAbsCorr(Rule):
     ----------
     value : float
         From 0 to 1.
+
+    Raises
+    ------
+    RuleError
+        A value that is not a number from 0 to 1.
     """
 
     value: float
@@ -301,6 +328,11 @@ class MaxVIF(Rule):
     ----------
     value : float
         1 or more, finite.
+
+    Raises
+    ------
+    RuleError
+        A value that is not a finite number of 1 or more.
     """
 
     value: float
@@ -330,6 +362,12 @@ class Sign(Rule):
         -1, 0 (no expectation) or 1.
     chain : dazmodel.Chain or None
         None for every form of the series, or the chain whose terms it holds for.
+
+    Raises
+    ------
+    RuleError
+        A series that is not a name, a sign other than -1, 0 or 1, or a chain
+        `dazmodel` does not read.
     """
 
     series: str
@@ -365,6 +403,11 @@ class Custom(Rule):
     ----------
     fn : callable
         ``fn(batch, ctx)``, given a `ds.steps.Batch` and its `ds.steps.Context`.
+
+    Raises
+    ------
+    RuleError
+        A `fn` that is not callable.
     """
 
     fn: Any
@@ -380,7 +423,13 @@ class Custom(Rule):
         return qualified(self.fn)[0]
 
     def to_dict(self) -> dict[str, Any]:
-        """The rule as JSON data, which `rule_from_dict` reads back."""
+        """The rule as JSON data, which `rule_from_dict` reads back.
+
+        Raises
+        ------
+        RuleError
+            A function bound to a value that is not JSON data (D38).
+        """
         name, target = qualified(self.fn)
         out = {"rule": "custom", "custom": name, "sha256": source_hash(target)}
         try:
@@ -405,6 +454,11 @@ def require(name: str) -> Require:
         `one_per_base`) or a term in `dazmodel`'s equation form
         (``diff(unemployment, lag=1)[t]``), which enters every model and is not
         counted in k.
+
+    Raises
+    ------
+    RuleError
+        A name that is not a non-empty string.
     """
     return Require(name)
 
@@ -417,6 +471,11 @@ def exclude(name: str) -> Exclude:
     name
         A candidate series, or a term in `dazmodel`'s equation form
         (``growth(hpi, lag=4)[t-2]``).
+
+    Raises
+    ------
+    RuleError
+        A name that is not a non-empty string.
     """
     return Exclude(name)
 
@@ -435,6 +494,12 @@ def at_least(value: int, *, tag: str | None = None, of: Iterable[str] | None = N
         A number of terms, 0 or more. Required terms count.
     tag, of
         One of them: a tag of the declaration, or a list of series.
+
+    Raises
+    ------
+    RuleError
+        A value that is not an integer of 0 or more; both or neither of `tag` and
+        `of`; an `of` that is not a list of series, lists none or lists one twice.
     """
     return AtLeast(value, tag=tag, of=None if of is None else _listed(of))
 
@@ -450,6 +515,12 @@ def at_most(value: int, *, tag: str | None = None, of: Iterable[str] | None = No
         A number of terms, 0 or more. Required terms count.
     tag, of
         One of them: a tag of the declaration, or a list of series.
+
+    Raises
+    ------
+    RuleError
+        A value that is not an integer of 0 or more; both or neither of `tag` and
+        `of`; an `of` that is not a list of series, lists none or lists one twice.
     """
     return AtMost(value, tag=tag, of=None if of is None else _listed(of))
 
@@ -467,6 +538,11 @@ def max_abs_corr(value: float) -> MaxAbsCorr:
     ----------
     value
         From 0 to 1; a correlation of exactly `value` passes (design §5.3, §7.2).
+
+    Raises
+    ------
+    RuleError
+        A value that is not a number from 0 to 1.
     """
     return MaxAbsCorr(value)
 
@@ -478,6 +554,11 @@ def max_vif(value: float) -> MaxVIF:
     ----------
     value
         1 or more, finite; a VIF of exactly `value` passes.
+
+    Raises
+    ------
+    RuleError
+        A value that is not a finite number of 1 or more.
     """
     return MaxVIF(value)
 
@@ -496,6 +577,12 @@ def sign(series: str, value: int, *, chain: str | dm.Chain | Iterable[Any] | Non
         None for every form of the series; otherwise a chain (text form,
         `dm.Chain` or operation objects), and the sign holds for the terms
         through it, overriding the series' sign.
+
+    Raises
+    ------
+    RuleError
+        A series that is not a name, a sign other than -1, 0 or 1, or a chain
+        `dazmodel` does not read.
     """
     return Sign(series, value, chain=chain)
 
@@ -509,6 +596,11 @@ def custom(fn: Callable[[Batch, Context], np.ndarray]) -> Custom:
         A function of a `ds.steps.Batch` and its `ds.steps.Context` returning one
         boolean per row of ``batch.idx``, True to keep it. The search it is in runs
         in the naive engine only and is not replayable from the file alone.
+
+    Raises
+    ------
+    RuleError
+        A `fn` that is not callable.
     """
     return Custom(fn)
 
@@ -820,6 +912,11 @@ class RuleSet:
             The rows to judge, required terms included.
         ctx : ds.steps.Context
             The size's context, which a custom rule is also given.
+
+        Raises
+        ------
+        TypeError
+            A custom rule that gives anything but a boolean mask of one value per row.
         """
         idx = batch.idx
         codes = np.zeros(len(idx), dtype=np.int64)
@@ -965,6 +1062,8 @@ def ruleset(rules: Sequence[Rule] | None, mom: Moments, sizes: Sequence[int] = (
     Returns
     -------
     RuleSet
+        The rules bound to the terms of `mom`, as a search's steps read them
+        (``ctx.rules``).
 
     Raises
     ------
