@@ -149,6 +149,8 @@ Warnings are errors in pytest (`filterwarnings = ["error"]`). The build
 backend is hatchling while the package is pure Python; it changes when
 the compiled engine is planned (Q2).
 
+Lint and pytest come from the shared `tests.yml` of
+[`py-actions`](https://github.com/pedrobtz/py-actions).
 CI is `.github/workflows/ci.yml`, adapted from `py-dazmodel`'s: the
 `quick` profile (ruff and pytest with coverage, at least 99%, on Ubuntu,
 Python 3.13)

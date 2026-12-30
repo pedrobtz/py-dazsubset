@@ -3,6 +3,7 @@
 import importlib
 import importlib.metadata
 import importlib.resources
+import json
 import tomllib
 from pathlib import Path
 
@@ -38,7 +39,9 @@ def test_the_classifiers_name_the_pythons_ci_tests():
     if not workflow.is_file():  # the sdist leaves .github/ out
         pytest.skip("no .github/workflows/ci.yml beside the tests")
     ci = yaml.safe_load(workflow.read_text())
-    matrix = ci["jobs"]["test"]["strategy"]["matrix"]["python"]
+    # `test` calls the shared workflow of py-actions, whose lists are JSON.
+    matrix = json.loads(ci["jobs"]["test"]["with"]["linux"])
+    assert json.loads(ci["jobs"]["test"]["with"]["windows"]) == matrix
     prefix = "Programming Language :: Python :: 3."
     listed = sorted(
         c.removeprefix("Programming Language :: Python :: ")
