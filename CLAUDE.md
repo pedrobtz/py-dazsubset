@@ -22,9 +22,14 @@ GLMs, panel models, interactions or lagged targets, does no automatic
 feature engineering, and gives a shortlist with evidence, not a final
 model (design §4).
 
-Like `py-dazmodel`, `py-dazflow` and `py-dazdiff`, this is a Python
-package, so the r-skills shared rules (R package, CRAN, testthat) do not
-apply and are not imported.
+## Shared conventions
+
+<!-- r-skills: shared-rules -->
+
+The shared rules come from the [r-skills](https://github.com/pedrobtz/r-skills)
+plugin's `rules/`, loaded at session start because of the marker above: the
+common part and the Python part. Never copy them here. Where this file and a
+shared rule disagree, this file wins. Cloud sessions run without them.
 
 ## Where things are decided
 
@@ -116,7 +121,7 @@ brute-force test helper. The roadmap in `.agents/roadmap.md`, written by
 ## Versions and dependents
 
 `v0.1.0` issue: created by `pkg-roadmap`. 0.1 needs `dazmodel` 0.1.0
-(not released yet), whose schema already accepts `set.kind: "search"`;
+or later (on PyPI), whose schema already accepts `set.kind: "search"`;
 `challenge` (0.2) needs its challenge sets. Dependents: none yet.
 `dazflow` (RFC 0079, 0.1.0 released 2026-11-26) may call it from its
 `build` step as a search plugin, which is `dazflow`'s decision (Q5).
